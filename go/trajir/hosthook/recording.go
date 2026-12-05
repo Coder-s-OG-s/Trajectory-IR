@@ -55,7 +55,7 @@ func readRecordingConfig(path string) (RecordingConfig, bool, error) {
 		return RecordingConfig{}, false, nil
 	}
 	raw, err := readFileWithRetry(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if isMissingPath(err) {
 		return RecordingConfig{}, false, nil
 	}
 	if err != nil {
@@ -172,7 +172,7 @@ func findPendingSession(patterns ...string) (string, error) {
 		}
 		for _, p := range matches {
 			raw, err := readFileWithRetry(p)
-			if errors.Is(err, fs.ErrNotExist) {
+			if isMissingPath(err) {
 				continue
 			}
 			if err != nil {

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -107,6 +108,10 @@ func writeJSONAtomic(path string, v any) error {
 // renameWithRetry retries os.Rename briefly on fs.ErrPermission: on Windows,
 // replacing a file while a concurrent reader has it open returns Access Denied
 // until the reader closes its handle.
+func isMissingPath(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
 func renameWithRetry(src, dst string) error {
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for {

@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -134,7 +133,7 @@ func (s Session) ensureRecordingLocked(st *state) (bool, error) {
 // recording decision on disk without creating new files.
 func (s Session) HasLatchedRecording() (latched bool, enabled bool, err error) {
 	raw, err := readFileWithRetry(s.statePath())
-	if errors.Is(err, fs.ErrNotExist) {
+	if isMissingPath(err) {
 		return false, true, nil
 	}
 	if err != nil {
