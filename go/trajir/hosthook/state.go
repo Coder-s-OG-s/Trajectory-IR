@@ -10,14 +10,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // state is the per-trajectory hook ledger: the next step number, calls
 // sealed but not yet recorded, and calls already finished.
 type state struct {
-	NextStep int               `json:"next_step"`
-	Pending  map[string]Record `json:"pending"`
-	Done     map[string]Record `json:"done"`
+	NextStep  int               `json:"next_step"`
+	Recording *bool             `json:"recording,omitempty"`
+	Pending   map[string]Record `json:"pending"`
+	Done      map[string]Record `json:"done"`
 }
 
 // fileKey names the state and lock files. The trajectory id comes from
@@ -64,14 +66,54 @@ func (s Session) loadState() (*state, error) {
 }
 
 func (s Session) saveState(st *state) error {
-	raw, err := json.Marshal(st)
+	return writeJSONAtomic(s.statePath(), st)
+}
+
+func writeJSONAtomic(path string, v any) error {
+	raw, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	path := s.statePath()
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := renameWithRetry(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+// renameWithRetry retries os.Rename briefly on fs.ErrPermission: on Windows,
+// replacing a file while a concurrent reader has it open returns Access Denied
+// until the reader closes its handle.
+func renameWithRetry(src, dst string) error {
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for {
+		err := os.Rename(src, dst)
+		if err == nil || !errors.Is(err, fs.ErrPermission) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
