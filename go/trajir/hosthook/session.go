@@ -53,13 +53,16 @@ var ErrNoSeal = errors.New("hosthook: no sealed call for tool_use_id")
 // none. Runtime labels those events with the host, for example "claude-code".
 type Session struct {
 	WorkDir, TenantID, TrajectoryID, Owner string
+	ProjectDir                             string
+	Getenv                                 func(string) string
+	RespectRecordingConfig                 bool
 	Classify                               func(name string, annotations map[string]any) effects.EffectClass
 	Sink                                   emit.Sink
 	Runtime                                string
 }
 
-// Record is one tool call in the hook state. Replay and Duplicate are
-// return-only and never stored.
+// Record is one tool call in the hook state. Replay, Duplicate and Disabled
+// are return-only and never stored.
 type Record struct {
 	ToolUseID      string              `json:"tool_use_id"`
 	StepN          int                 `json:"step_n"`
@@ -73,6 +76,7 @@ type Record struct {
 	AlreadyClaimed bool                `json:"already_claimed,omitempty"`
 	Replay         bool                `json:"-"`
 	Duplicate      bool                `json:"-"`
+	Disabled       bool                `json:"-"`
 }
 
 // ReplayBlocked reports whether a pre hook must refuse this call: it is a
@@ -99,6 +103,68 @@ func (s Session) lock() (func(), error) {
 	return acquireLock(s.lockPath(), lockWait)
 }
 
+func (s Session) getenv() func(string) string {
+	if s.Getenv != nil {
+		return s.Getenv
+	}
+	return os.Getenv
+}
+
+func (s Session) ensureRecordingLocked(st *state) (bool, error) {
+	if !s.RespectRecordingConfig {
+		return true, nil
+	}
+	if st.Recording != nil {
+		return *st.Recording, nil
+	}
+	status, err := IsRecordingEnabled(s.ProjectDir, s.getenv())
+	if err != nil {
+		return false, err
+	}
+	enabled := status.Enabled
+	st.Recording = &enabled
+	if err := s.saveState(st); err != nil {
+		return false, err
+	}
+	return enabled, nil
+}
+
+// HasLatchedRecording reports whether this trajectory already latched a
+// recording decision on disk without creating new files.
+func (s Session) HasLatchedRecording() (latched bool, enabled bool, err error) {
+	raw, err := readFileWithRetry(s.statePath())
+	if isMissingPath(err) {
+		return false, true, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	var st struct {
+		Recording *bool `json:"recording,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return false, false, fmt.Errorf("hosthook: %s: %w", s.statePath(), err)
+	}
+	if st.Recording == nil {
+		return false, true, nil
+	}
+	return true, *st.Recording, nil
+}
+
+// StartSession latches the recording toggle for this trajectory at session start.
+func (s Session) StartSession() (bool, error) {
+	release, err := s.lock()
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	st, err := s.loadState()
+	if err != nil {
+		return false, err
+	}
+	return s.ensureRecordingLocked(st)
+}
+
 func (s Session) openLog() (*nodelog.NodeLog, error) {
 	return nodelog.Open(filepath.Join(s.WorkDir, "nodes.sqlite"))
 }
@@ -121,6 +187,13 @@ func (s Session) SealBeforeTool(name string, args map[string]any, toolUseID stri
 	st, err := s.loadState()
 	if err != nil {
 		return Record{}, err
+	}
+	enabled, err := s.ensureRecordingLocked(st)
+	if err != nil {
+		return Record{}, err
+	}
+	if !enabled {
+		return Record{Disabled: true}, nil
 	}
 	if toolUseID == "" {
 		toolUseID = "d-" + callKey(name, safeArgs) + "-" + strconv.Itoa(st.NextStep)
@@ -231,6 +304,13 @@ func (s Session) pendingFor(resolve resolver) (*state, Record, bool, error) {
 	st, err := s.loadState()
 	if err != nil {
 		return nil, Record{}, false, err
+	}
+	enabled, err := s.ensureRecordingLocked(st)
+	if err != nil {
+		return nil, Record{}, false, err
+	}
+	if !enabled {
+		return st, Record{Disabled: true}, true, nil
 	}
 	toolUseID, err := resolve(st)
 	if err != nil {
