@@ -12,6 +12,12 @@
 #
 # Bucket create: use scripts/run_live_matrix.sh|.ps1 (Python boto3 / AWS CLI),
 # not a one-shot mc container (pins break when tags vanish from Docker Hub).
+#
+# Running more than one checkout at once: containers are scoped to the Compose
+# project name (the run_live_matrix scripts default it per checkout; override with
+# COMPOSE_PROJECT_NAME) and the host ports below are configurable via
+# POSTGRES_HOST_PORT, MINIO_API_HOST_PORT, MINIO_CONSOLE_HOST_PORT and
+# TEMPORAL_HOST_PORT. Give each checkout its own ports (see .env.example).
 
 services:
   postgres:
@@ -21,7 +27,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-trajir}
       POSTGRES_DB: ${POSTGRES_DB:-trajir}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER:-trajir}", "-d", "${POSTGRES_DB:-trajir}"]
       interval: 3s
@@ -48,8 +54,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
     ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
+      - "127.0.0.1:${MINIO_API_HOST_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_HOST_PORT:-9001}:9001"
     healthcheck:
       # Official MinIO image ships curl; live endpoint is the supported probe.
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
@@ -72,4 +78,4 @@ services:
       DBNAME: ${TEMPORAL_POSTGRES_DB:-temporal}
       VISIBILITY_DBNAME: ${TEMPORAL_POSTGRES_VISIBILITY_DB:-${VISIBILITY_DBNAME:-temporal_visibility}}
     ports:
-      - "127.0.0.1:7233:7233"
+      - "127.0.0.1:${TEMPORAL_HOST_PORT:-7233}:7233"

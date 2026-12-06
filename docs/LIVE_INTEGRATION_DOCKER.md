@@ -19,7 +19,9 @@ smoke automation [#160](https://github.com/Coder-s-OG-s/Trajectory-IR/issues/160
   - On Windows, if the Server section is missing, wait until `wsl -l -v`
     shows `docker-desktop` as **Running**, then re-check `docker version`
 - Go 1.26.0 or newer (the module pins toolchain 1.26.11) and Python 3.11+ with `pip install -e ".[dev,postgres,s3]"`
-- Free host ports: `5432`, `9000`, `9001`, `7233` (7233 only if Temporal is up)
+- Free host ports: `5432`, `9000`, `9001`, `7233` (7233 only if Temporal is up).
+  These are the defaults; see [Running more than one checkout](#running-more-than-one-checkout)
+  to change them.
 
 ## One command smoke (preferred)
 
@@ -46,6 +48,43 @@ The script:
 2. Waits until Postgres and MinIO answer health probes
 3. Creates the `trajir` bucket via Python (`trajectory_ir.drivers.s3`) if missing
 4. Runs Python and Go live tests
+
+## Running more than one checkout
+
+Containers carry no fixed names, so they are scoped to the Compose project name:
+
+- `scripts/run_live_matrix.sh|.ps1` default `COMPOSE_PROJECT_NAME` to
+  `trajir-live-<hash of the checkout path>`, so two checkouts (even ones with the
+  same directory name) never reuse or recreate each other's containers.
+  Set `COMPOSE_PROJECT_NAME` yourself (environment or `.env`) to override it.
+- Published host ports are fixed per machine, so each concurrent checkout needs
+  its own. Set these in the environment or in that checkout's `.env`
+  (defaults in parentheses; every port stays bound to `127.0.0.1`):
+
+  | Variable | Default | Service |
+  | --- | --- | --- |
+  | `POSTGRES_HOST_PORT` | `5432` | Postgres |
+  | `MINIO_API_HOST_PORT` | `9000` | MinIO S3 API |
+  | `MINIO_CONSOLE_HOST_PORT` | `9001` | MinIO console |
+  | `TEMPORAL_HOST_PORT` | `7233` | Temporal frontend |
+
+  The scripts derive `TRAJIR_DATABASE_URL`, `TRAJIR_S3_ENDPOINT_URL`,
+  `TEMPORAL_HOSTPORT` and their health probes from these. If you set those three
+  variables yourself, they win, so keep them consistent with the ports.
+
+```bash
+# checkout A (defaults)
+./scripts/run_live_matrix.sh --up-only
+
+# checkout B, in its own directory
+POSTGRES_HOST_PORT=15432 MINIO_API_HOST_PORT=19000 MINIO_CONSOLE_HOST_PORT=19001 \
+  ./scripts/run_live_matrix.sh --up-only
+```
+
+Manual `docker compose` commands (below) use Compose's default project name (the
+directory name) unless `COMPOSE_PROJECT_NAME` is set. To manage the same stack the
+scripts started, export the same `COMPOSE_PROJECT_NAME` (the scripts print it on
+the `==> docker compose up` line) or set it in `.env`.
 
 ## Manual start
 
