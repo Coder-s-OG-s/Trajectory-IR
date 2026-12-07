@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SECURITY.md` section G: how to verify a release with `gh attestation verify`
+  (wheel, sdist, SBOMs, and the attached `.sigstore.json` bundle). `docs/RELEASE.md`
+  lists the SBOM and provenance steps the release workflow runs (#373).
+
+## [0.4.0] - 2026-11-27
+
+### Added
+
+- Agent plugins: every tool call of Claude Code, Codex, Gemini CLI, Cursor and
+  Copilot CLI is sealed before it runs and recorded after, one trajectory per
+  session. Claude Code installs a plugin from this repo's marketplace. The
+  others use `trajir install <agent>`. See `docs/AGENT_PLUGINS.md` (#610).
+- Grok CLI: the `trajectory-ir-grok` plugin seals each tool call before it runs
+  and records the result. `trajir install grok` writes the same hooks into the
+  project. `run_terminal_command` stays an open-world tool. See
+  `docs/AGENT_PLUGINS.md`.
+- `go/trajir/hosthook`, the Go port of `integrations/hosthook/session.py`.
+  A conformance test checks both write the same node ids (#594, #595).
+- `trajir` subcommands `hook`, `install`, `runs`, `export`, `console` and
+  `mcp`. `trajir-mcp` and `trajir-console` still work (#596, #598, #606).
+- Hook runs go to the dashboard by default (`~/.trajir/console-data`,
+  `TRAJIR_CONSOLE_SINK=off` to stop). `trajir verify` and `trajir export` now
+  report to it too, and run cards show which agent recorded them (#611, #612).
+- Tag releases attach `trajir` for linux, macOS and Windows on amd64 and arm64
+  with `SHA256SUMS` and provenance (#603).
+- `NodeLog.ListStepNodes` and `NodeLog.ListTrajectories` in Go.
+
+### Removed
+
+- `load_projector_policy_from_env` had no callers. A policy file still loads
+  through `load_projector_policy`.
+- `console_sink_configured` had no callers. Console events still follow
+  `TRAJIR_CONSOLE_SINK`.
+- **BREAKING:** Go `Trajectory.Backend` is removed. Nothing in this repo
+  called it, but it was exported in v0.3.0, so code that calls it no longer
+  compiles. If you need the backend, create it yourself and pass it in
+  `client.Options.Backend`. `Trajectory.Log` is unchanged. The next release with this change is
+  0.4.0, not a 0.3.x patch.
+- The empty `trajectory_ir.drivers.sqlite` package is gone. The SQLite log
+  remains `trajectory_ir.runtime.log`.
+
 ### Changed
 
 - Go `trajir/log` no longer imports `trajir/postgres`, so a SQLite only
@@ -37,6 +80,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pass cannot reuse a result because `str()` of another argument matched.
   A tuple is not an array, so it is rejected too. The in-process map keeps
   at most 10000 results and drops the least recently used (#572).
+- `trajectory_export_tir` treats `dest` as a path relative to `work_dir`.
+  The tool description says so and gives `out.tir` as the example. A dest
+  that repeats `work_dir`, such as `sub/agent/out.tir` when `work_dir` is
+  `sub/agent`, is rejected and the error says to pass `out.tir`. When dest
+  is exactly the work_dir path, the example is `out.tir` as well, so the
+  caller is not told to retry the same path. A missing parent directory
+  inside `work_dir` is created. A longer name such as `sub/agent-extra`
+  is left alone (#535).
 - A plan whose `tool_calls` cannot run is rejected before `DECISION` is
   appended, and the infer memo does not keep that plan. Missing
   `tool_calls`, a non-list, a call with no name, args that are not an
@@ -50,7 +101,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rfc8785_bytes` for a sha256 node id. Resume checks that a trajectory
   has a row, world snapshot reads that step's `DECISION`, and MCP status
   counts kinds in SQL (#517).
-- Readers reject a `COMPAT.json` `min_runtime` newer than `0.3.0`.
+- Readers reject a `COMPAT.json` `min_runtime` newer than `0.4.0`.
   When the field is present it must be `MAJOR.MINOR.PATCH`. Go
   `tir.ErrRuntime` and Python `TirRuntimeError` name both versions.
   `trajir verify` reports `RUNTIME_TOO_OLD`. A package that omits the
@@ -62,7 +113,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing it, the two differ, it is not `MAJOR.MINOR`, or the major is not
   `0`. `trajir verify` reports this as `UNSUPPORTED_FORMAT`. Before, a package
   claiming any format loaded and could verify OK. Every package written by
-  0.1.0 through 0.3.0 has `0.1` in both files and still loads (#563).
+  0.1.0 through 0.4.0 has `0.1` in both files and still loads (#563).
 - LangGraph `TrajIRToolGuard.run_sealed` records a tool that raises as
   `ABORT` with reason `HOST_REPORTED_FAILURE`, the tool name and the error
   text, matching the Claude hook path, then raises the error again. Before,
