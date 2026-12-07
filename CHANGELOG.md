@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SECURITY.md` section G: how to verify a release with `gh attestation verify`
+  (wheel, sdist, SBOMs, and the attached `.sigstore.json` bundle). `docs/RELEASE.md`
+  lists the SBOM and provenance steps the release workflow runs (#373).
+
 ## [0.4.0] - 2026-11-27
 
 ### Added

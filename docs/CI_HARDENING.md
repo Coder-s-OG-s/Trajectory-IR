@@ -129,7 +129,7 @@ Atheris is not in CI.
 
 1. ~~**SHA-pin GitHub Actions**~~ — done (#167): digests + version comments in workflows
 2. ~~**Require** gitleaks + actionlint on `main`~~ — done (#168)
-3. **SLSA provenance** / cosign sign release artifacts (when maintainers pick a key strategy)
+3. ~~**SLSA provenance** / cosign sign release artifacts~~ — done (#373): `release.yml` signs build provenance with Sigstore through GitHub OIDC (`actions/attest-build-provenance`, no cosign key) and attaches `trajectory_ir-<tag>.sigstore.json`. Consumer steps: [SECURITY.md §3G](../SECURITY.md#g-verifying-release-artifacts)
 4. **Fork PR approval** settings: require approval for first-time contributors (org setting)
 5. **zizmor fail-closed** after reviewing residual findings
 6. ~~**Pin workflow CLI installs**~~ — done in PR #400: hashed ci-requirements + tarball checksums (follow-ups in #197)
@@ -155,7 +155,7 @@ What still holds these checks back:
 | CII-Best-Practices | Passing badge. Silver and Gold are the next levels. |
 | Branch-Protection | Admins are exempt, approving reviews are not required, code owner review is not required, last-push approval is off. |
 | Contributors | One organization: elitefolks. |
-| Signed-Releases | v0.2.1, v0.2.2, and v0.3.0 have no signature and no provenance. A workflow edit does not change those releases (#373). |
+| Signed-Releases | `v0.4.0` carries a Sigstore bundle and SLSA provenance (#373). `v0.2.1`, `v0.2.2`, and `v0.3.0` have neither, and a workflow edit does not change published releases. |
 | Packaging | Not scored. `release.yml` uploads a GitHub Release. Scorecard looks for a registry publish: PyPI, npm, GoReleaser, `docker push`, or `cargo publish` (#378). |
 
 ## References
