@@ -199,6 +199,23 @@ func TestLargeResultRecorded(t *testing.T) {
 	}
 }
 
+// A payload over the limit says so. Cut short, it would fail as broken JSON.
+func TestHookPayloadOverLimit(t *testing.T) {
+	old := maxPayload
+	maxPayload = 1 << 10
+	t.Cleanup(func() { maxPayload = old })
+	h := newHarness(t)
+	big := map[string]any{"command": strings.Repeat("x", 2<<10)}
+	code, _, errOut := h.run(claudeEvent(h, "t1", "Bash", big, nil), "hook", "pre", "--host", "claude")
+	if code != 2 || !strings.Contains(errOut, "too large to record") {
+		t.Fatalf("pre: exit %d %q", code, errOut)
+	}
+	code, _, errOut = h.run(claudeEvent(h, "t1", "Bash", big, map[string]any{"tool_response": "ok"}), "hook", "post", "--host", "claude")
+	if code != 0 || !strings.Contains(errOut, "too large to record") {
+		t.Fatalf("post: exit %d %q", code, errOut)
+	}
+}
+
 func TestCopilotRoundTripWithoutIDs(t *testing.T) {
 	h := newHarness(t)
 	pre := h.payload(map[string]any{"sessionId": "cp1", "toolName": "bash", "toolArgs": `{"command":"make"}`})
@@ -306,6 +323,24 @@ func TestVersionAndHelp(t *testing.T) {
 		if !strings.Contains(errOut, cmd) {
 			t.Fatalf("help misses %s: %q", cmd, errOut)
 		}
+	}
+}
+
+func TestGrokTruncatedPreIsBlocked(t *testing.T) {
+	h := newHarness(t)
+	raw := h.payload(map[string]any{
+		"sessionId":          "g1",
+		"toolUseId":          "t1",
+		"toolName":           "run_terminal_command",
+		"toolInput":          map[string]any{"command": "echo hi"},
+		"toolInputTruncated": true,
+	})
+	code, out, errOut := h.run(raw, "hook", "pre", "--host", "grok", "--owner", "plugin")
+	if code != 2 || !strings.Contains(out, `"decision":"deny"`) || !strings.Contains(errOut, "truncated") {
+		t.Fatalf("code %d out %q err %q", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(h.project, ".trajir")); !os.IsNotExist(err) {
+		t.Fatalf("truncated pre wrote a run: %v", err)
 	}
 }
 
