@@ -14,9 +14,24 @@ Open a PR adding a row, or ask a maintainer. Include:
 
 ## Current entries
 
-| Organization / project | Status | Use |
-|------------------------|--------|-----|
-| *None listed yet* | — | Add the first real adopter via PR |
+| Organization / project | Contact | Status | Use |
+|------------------------|---------|--------|-----|
+| Back To The Points (BTTP) | ayushp@backtothepoints.com | Production, evaluation | Keeps AI agents on track and resumable while parsing credit card statements from the web |
+
+### Back To The Points (BTTP)
+
+BTTP uses Trajectory IR in its pipeline for parsing credit card statements
+from the web.
+
+- **Staying on task.** Statement parsing is long and multi-step, and agents
+  (including Claude) tend to drift partway through. The recorded trajectory
+  keeps the agent on its path.
+- **Recovery.** When a run hits its token limit or crashes, the agent resumes
+  from where it stopped instead of starting over. This matters in production,
+  where the parsing pipeline does not always run cleanly.
+- **Evaluation.** The trajectory gives BTTP crash and resume timings, and
+  continuing a long session in a fresh conversation from the trajectory saves
+  a significant number of tokens compared with replaying the full history.
 
 ## Early interest / design partners
 

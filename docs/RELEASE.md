@@ -11,8 +11,11 @@ On every push of a tag matching `v*`:
 
 1. Build sdist + wheel (`python -m build`)
 2. `twine check dist/*`
-3. Upload Actions artifacts (`python-dist`)
-4. Attach `dist/*` to the GitHub Release for that tag (`softprops/action-gh-release`)
+3. Generate CycloneDX SBOMs into `dist/` (syft, pinned by sha256)
+4. Attest build provenance for `dist/*` (Sigstore keyless via GitHub OIDC) and copy
+   the bundle to `dist/trajectory_ir-<tag>.sigstore.json`
+5. Upload Actions artifacts (`python-dist`)
+6. Attach `dist/*` to the GitHub Release for that tag (`softprops/action-gh-release`)
 
 ### Verify after a tag push (#153 / #159)
 
@@ -22,7 +25,15 @@ gh run list --workflow=release.yml --limit 5
 
 # Release must list wheel + sdist assets (not empty)
 gh release view vX.Y.Z --json assets,url
+
+# Provenance must verify (download the wheel first; see SECURITY.md section 3G)
+gh attestation verify trajectory_ir-X.Y.Z-py3-none-any.whl \
+  --repo Coder-s-OG-s/Trajectory-IR \
+  --signer-workflow Coder-s-OG-s/Trajectory-IR/.github/workflows/release.yml
 ```
+
+The release must also list `trajectory_ir-vX.Y.Z.sigstore.json`. Consumer
+verification steps live in [SECURITY.md](../SECURITY.md#g-verifying-release-artifacts).
 
 **History:** `v0.2.0` was cut as a Phase 1B library tag without release.yml
 assets (empty asset list). **`v0.2.1`** is the Phase 1C proof cut for #159:
@@ -44,9 +55,9 @@ object exists for the tag (the action creates/updates it) and that
 
 | Surface | Where | Notes |
 |---------|--------|--------|
-| Python package | `pyproject.toml` → `project.version` | Current line: `0.3.0`, same number as tag `v0.3.0` |
-| Git tag | `v0.2.0` Phase 1B; `v0.2.1` Phase 1C harden; `v0.2.2`; **`v0.3.0`** latest release | Prefer `v` prefix. Do not move a tag that was already pushed |
-| Go module | `go/go.mod` | Tag `go/v0.3.0` points at the same commit as `v0.3.0`. `go/v0.2.2` stays where it was |
+| Python package | `pyproject.toml` → `project.version` | Current line: `0.4.0`. Tag `v0.4.0` from the commit that contains this line |
+| Git tag | `v0.2.0` Phase 1B; `v0.2.1` Phase 1C harden; `v0.2.2`; `v0.3.0`; **`v0.4.0`** next | Prefer `v` prefix. Do not move a tag that was already pushed. `v0.3.0` stays on `819fdf66` |
+| Go module | `go/go.mod` | Tag `go/v0.4.0` on the same commit as `v0.4.0`. `go/v0.3.0` stays where it was |
 
 ### Choosing 0.1.0 vs 0.1.1
 
