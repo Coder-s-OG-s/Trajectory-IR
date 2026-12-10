@@ -107,11 +107,29 @@ If the same tool call comes back after a crash, before its result was
 recorded, it is blocked when its effect class is gated. That is the
 block-and-gate rule (R02). A person decides.
 
+### Pause or resume recording
+
+Recording defaults to on. To pause or resume recording **between** sessions
+without editing host configs:
+
+```bash
+trajir record stop                 # pause recording for new sessions (user-wide)
+trajir record start                # resume recording for new sessions (user-wide)
+trajir record status               # show effective state (project > user > default)
+```
+
+Pass `--target DIR` to toggle one project (`<DIR>/.trajir/recording.json`),
+which overrides the user-wide setting (`~/.trajir/recording.json`). Stopping a
+session with an active pending tool call is refused unless `--force` is
+passed. Active sessions keep whatever mode they started with until they finish;
+new sessions started while paused print a notice on startup.
+
 ### Where runs live
 
 ```text
 <project>/.trajir/
   .gitignore          "*", written the first time, so runs are not committed
+  recording.json      optional, project start/stop toggle
   runs/<agent>/
     nodes.sqlite      the NodeLog
     hook_state.*.json which calls are sealed but not finished yet
