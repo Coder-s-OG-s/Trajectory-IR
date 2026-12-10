@@ -16,7 +16,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	go.temporal.io/api v1.64.4
 	go.temporal.io/sdk v1.51.0
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
