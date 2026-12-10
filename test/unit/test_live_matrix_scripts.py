@@ -1,9 +1,14 @@
 """Unit tests for live matrix scripts, environment handling, and compose definitions."""
 
+import os
 import re
+import shutil
+import stat
+import subprocess
 import urllib.parse
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -175,12 +180,14 @@ class TestDecoupledMinioProbe:
 
     def test_sh_script_probes_local_port(self):
         content = SH_SCRIPT.read_text(encoding="utf-8")
-        assert 'minio_live_url="http://127.0.0.1:9000/minio/health/live"' in content
+        assert (
+            'minio_live_url="http://127.0.0.1:${MINIO_API_HOST_PORT}/minio/health/live"' in content
+        )
         assert 'minio_live_url="${TRAJIR_S3_ENDPOINT_URL' not in content
 
     def test_ps1_script_probes_local_port(self):
         content = PS1_SCRIPT.read_text(encoding="utf-8")
-        assert '$minioLiveUrl = "http://127.0.0.1:9000/minio/health/live"' in content
+        assert '$minioLiveUrl = "http://127.0.0.1:${minioApiHostPort}/minio/health/live"' in content
         assert '$minioLiveUrl = "$($env:TRAJIR_S3_ENDPOINT_URL' not in content
 
 
@@ -206,3 +213,232 @@ class TestTemporalComposeConfiguration:
         assert "VISIBILITY_DBNAME" in str(env["VISIBILITY_DBNAME"]) or "temporal_visibility" in str(
             env["VISIBILITY_DBNAME"]
         )
+
+
+HOST_PORTS = {
+    # service -> [(env var, default, container port)]
+    "postgres": [("POSTGRES_HOST_PORT", "5432", "5432")],
+    "minio": [
+        ("MINIO_API_HOST_PORT", "9000", "9000"),
+        ("MINIO_CONSOLE_HOST_PORT", "9001", "9001"),
+    ],
+    "temporal": [("TEMPORAL_HOST_PORT", "7233", "7233")],
+}
+
+
+class TestComposeIsolation:
+    """Two checkouts must be able to run side by side (issue #585)."""
+
+    def test_no_fixed_container_names(self):
+        services = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))["services"]
+        for name, svc in services.items():
+            assert "container_name" not in svc, (
+                f"{name} must not pin container_name: it is host-global and defeats "
+                "Compose project isolation"
+            )
+
+    def test_host_ports_are_configurable_and_loopback_only(self):
+        services = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))["services"]
+        for svc_name, expected in HOST_PORTS.items():
+            ports = services[svc_name]["ports"]
+            assert len(ports) == len(expected)
+            for mapping, (var, default, container) in zip(ports, expected, strict=True):
+                assert mapping == f"127.0.0.1:${{{var}:-{default}}}:{container}", (
+                    f"{svc_name}: expected loopback-bound, configurable port, got {mapping}"
+                )
+
+    def test_services_without_published_ports_stay_unpublished(self):
+        services = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))["services"]
+        assert "ports" not in services["temporal-postgres"]
+
+
+class TestEnvExampleHostPorts:
+    def test_port_variables_documented_but_inactive(self):
+        content = ENV_EXAMPLE.read_text(encoding="utf-8")
+        active = {
+            line.split("=", 1)[0].strip()
+            for line in content.splitlines()
+            if line.strip() and not line.strip().startswith("#") and "=" in line
+        }
+        for var in (
+            "POSTGRES_HOST_PORT",
+            "MINIO_API_HOST_PORT",
+            "MINIO_CONSOLE_HOST_PORT",
+            "TEMPORAL_HOST_PORT",
+            "COMPOSE_PROJECT_NAME",
+        ):
+            assert f"# {var}=" in content, f"{var} should be documented in .env.example"
+            assert var not in active, f"{var} must stay commented out so defaults apply"
+
+    def test_derived_endpoints_do_not_pin_default_ports(self):
+        """An active URL here would silently override a changed *_HOST_PORT."""
+        content = ENV_EXAMPLE.read_text(encoding="utf-8")
+        active = {
+            line.split("=", 1)[0].strip()
+            for line in content.splitlines()
+            if line.strip() and not line.strip().startswith("#") and "=" in line
+        }
+        assert "TRAJIR_S3_ENDPOINT_URL" not in active
+        assert "TEMPORAL_HOSTPORT" not in active
+
+
+class TestPowerShellHostPorts:
+    def test_ps1_reads_ports_and_project_name(self):
+        content = PS1_SCRIPT.read_text(encoding="utf-8")
+        for var in (
+            "POSTGRES_HOST_PORT",
+            "MINIO_API_HOST_PORT",
+            "MINIO_CONSOLE_HOST_PORT",
+            "TEMPORAL_HOST_PORT",
+        ):
+            assert f'"{var}"' in content
+        assert "$env:COMPOSE_PROJECT_NAME" in content
+        assert "@127.0.0.1:${postgresHostPort}/" in content
+        assert '"http://127.0.0.1:${minioApiHostPort}"' in content
+        assert '"localhost:${temporalHostPort}"' in content
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or shutil.which("bash") is None,
+    reason="runs run_live_matrix.sh with POSIX shims for docker and curl",
+)
+class TestShellScriptRuns:
+    """Run the real script against fake docker/curl and inspect what it passes on."""
+
+    ENV_KEYS = (
+        "COMPOSE_PROJECT_NAME",
+        "POSTGRES_HOST_PORT",
+        "MINIO_API_HOST_PORT",
+        "MINIO_CONSOLE_HOST_PORT",
+        "TEMPORAL_HOST_PORT",
+        "TRAJIR_DATABASE_URL",
+        "TRAJIR_S3_ENDPOINT_URL",
+        "TEMPORAL_HOSTPORT",
+    )
+
+    @staticmethod
+    def _write_exe(path: Path, body: str) -> None:
+        path.write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8")
+        path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+    def _checkout(self, base: Path, name: str = "Trajectory-IR") -> Path:
+        root = base / name
+        (root / "scripts").mkdir(parents=True)
+        shutil.copy(SH_SCRIPT, root / "scripts" / "run_live_matrix.sh")
+        shutil.copy(COMPOSE_FILE, root / "docker-compose.live.yml")
+        return root
+
+    def _run(self, root: Path, shim_dir: Path, log: Path, extra_env=None):
+        shim_dir.mkdir(exist_ok=True)
+        self._write_exe(
+            shim_dir / "docker",
+            f'echo "docker project=$COMPOSE_PROJECT_NAME pg=$POSTGRES_HOST_PORT '
+            f"api=$MINIO_API_HOST_PORT console=$MINIO_CONSOLE_HOST_PORT "
+            f'temporal=$TEMPORAL_HOST_PORT args=$*" >> "{log}"\n',
+        )
+        self._write_exe(shim_dir / "curl", f'echo "curl $*" >> "{log}"\n')
+        env = {k: v for k, v in os.environ.items() if k not in self.ENV_KEYS}
+        env["PATH"] = f"{shim_dir}{os.pathsep}{env.get('PATH', '')}"
+        env.update(extra_env or {})
+        return subprocess.run(
+            ["bash", str(root / "scripts" / "run_live_matrix.sh"), "--up-only"],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def test_default_ports_and_probe(self, tmp_path):
+        root = self._checkout(tmp_path)
+        log = tmp_path / "log"
+        result = self._run(root, tmp_path / "shims", log)
+        assert result.returncode == 0, result.stderr
+        out = log.read_text(encoding="utf-8")
+        assert "pg=5432 api=9000 console=9001 temporal=7233" in out
+        assert "curl -sf http://127.0.0.1:9000/minio/health/live" in out
+
+    def test_custom_ports_reach_compose_and_probe(self, tmp_path):
+        root = self._checkout(tmp_path)
+        log = tmp_path / "log"
+        result = self._run(
+            root,
+            tmp_path / "shims",
+            log,
+            {
+                "POSTGRES_HOST_PORT": "15432",
+                "MINIO_API_HOST_PORT": "19000",
+                "MINIO_CONSOLE_HOST_PORT": "19001",
+                "TEMPORAL_HOST_PORT": "17233",
+            },
+        )
+        assert result.returncode == 0, result.stderr
+        out = log.read_text(encoding="utf-8")
+        assert "pg=15432 api=19000 console=19001 temporal=17233" in out
+        assert "curl -sf http://127.0.0.1:19000/minio/health/live" in out
+        assert "http://127.0.0.1:9000" not in out
+
+    def test_ports_from_dotenv_are_honoured(self, tmp_path):
+        root = self._checkout(tmp_path)
+        (root / ".env").write_text("POSTGRES_HOST_PORT=25432\nMINIO_API_HOST_PORT=29000\n")
+        log = tmp_path / "log"
+        result = self._run(root, tmp_path / "shims", log)
+        assert result.returncode == 0, result.stderr
+        out = log.read_text(encoding="utf-8")
+        assert "pg=25432 api=29000" in out
+        assert "curl -sf http://127.0.0.1:29000/minio/health/live" in out
+
+    @pytest.mark.parametrize("bad", ["abc", "0", "65536", "-1", "9000;rm", ""])
+    def test_invalid_port_is_rejected_before_docker_runs(self, tmp_path, bad):
+        root = self._checkout(tmp_path)
+        log = tmp_path / "log"
+        result = self._run(root, tmp_path / "shims", log, {"MINIO_API_HOST_PORT": bad})
+        if bad == "":
+            # empty falls back to the default, like an unset variable
+            assert result.returncode == 0, result.stderr
+            return
+        assert result.returncode == 2
+        assert "MINIO_API_HOST_PORT must be a TCP port" in result.stderr
+        assert not log.exists(), "docker must not run when a port is invalid"
+
+    def test_same_named_checkouts_get_distinct_project_names(self, tmp_path):
+        a = self._checkout(tmp_path / "a")
+        b = self._checkout(tmp_path / "b")
+        assert a.name == b.name
+        log_a, log_b = tmp_path / "log_a", tmp_path / "log_b"
+        assert self._run(a, tmp_path / "sa", log_a).returncode == 0
+        assert self._run(b, tmp_path / "sb", log_b).returncode == 0
+
+        def project(log: Path) -> str:
+            m = re.search(r"project=(\S+)", log.read_text(encoding="utf-8"))
+            assert m
+            return m.group(1)
+
+        assert project(log_a) != project(log_b)
+        for name in (project(log_a), project(log_b)):
+            # valid Compose project name: lowercase alphanumerics, '-' and '_'
+            assert re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name), name
+
+    def test_project_name_is_stable_across_runs(self, tmp_path):
+        root = self._checkout(tmp_path)
+        names = []
+        for i in range(2):
+            log = tmp_path / f"log{i}"
+            assert self._run(root, tmp_path / "shims", log).returncode == 0
+            names.append(re.search(r"project=(\S+)", log.read_text(encoding="utf-8")).group(1))
+        assert names[0] == names[1]
+
+    def test_explicit_project_name_wins(self, tmp_path):
+        root = self._checkout(tmp_path)
+        log = tmp_path / "log"
+        result = self._run(root, tmp_path / "shims", log, {"COMPOSE_PROJECT_NAME": "mine"})
+        assert result.returncode == 0, result.stderr
+        assert "project=mine " in log.read_text(encoding="utf-8")
+
+    def test_project_name_from_dotenv_wins(self, tmp_path):
+        root = self._checkout(tmp_path)
+        (root / ".env").write_text("COMPOSE_PROJECT_NAME=from-dotenv\n")
+        log = tmp_path / "log"
+        result = self._run(root, tmp_path / "shims", log)
+        assert result.returncode == 0, result.stderr
+        assert "project=from-dotenv " in log.read_text(encoding="utf-8")

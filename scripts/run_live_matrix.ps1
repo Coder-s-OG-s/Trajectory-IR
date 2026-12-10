@@ -44,6 +44,32 @@ $postgresDb = if ($env:POSTGRES_DB) { $env:POSTGRES_DB } else { "trajir" }
 $minioUser = if ($env:MINIO_ROOT_USER) { $env:MINIO_ROOT_USER } else { "minioadmin" }
 $minioPassword = if ($env:MINIO_ROOT_PASSWORD) { $env:MINIO_ROOT_PASSWORD } else { "minioadmin" }
 
+# Scope the compose project to this checkout so two checkouts (even ones with the
+# same directory name) never share or recreate each other's containers.
+# Override with COMPOSE_PROJECT_NAME (env or .env).
+if (-not $env:COMPOSE_PROJECT_NAME) {
+    $sha1 = [System.Security.Cryptography.SHA1]::Create()
+    $digest = $sha1.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Root))
+    $suffix = ([System.BitConverter]::ToString($digest) -replace '-', '').Substring(0, 10).ToLowerInvariant()
+    $env:COMPOSE_PROJECT_NAME = "trajir-live-$suffix"
+}
+
+# Host ports published by docker-compose.live.yml (loopback only). Override per
+# checkout to run more than one stack at a time.
+function Get-HostPort([string]$name, [string]$default) {
+    $val = [System.Environment]::GetEnvironmentVariable($name)
+    if (-not $val) { $val = $default }
+    if ($val -notmatch '^[0-9]{1,5}$' -or [int]$val -lt 1 -or [int]$val -gt 65535) {
+        throw "$name must be a TCP port between 1 and 65535, got: $val"
+    }
+    [System.Environment]::SetEnvironmentVariable($name, $val)
+    return $val
+}
+$postgresHostPort = Get-HostPort "POSTGRES_HOST_PORT" "5432"
+$minioApiHostPort = Get-HostPort "MINIO_API_HOST_PORT" "9000"
+$null = Get-HostPort "MINIO_CONSOLE_HOST_PORT" "9001"
+$temporalHostPort = Get-HostPort "TEMPORAL_HOST_PORT" "7233"
+
 $pythonBin = if ($env:PYTHON) {
     $env:PYTHON
 } elseif ($env:PYTHON_BIN) {
@@ -60,13 +86,13 @@ $encUser = Format-UrlEncoded $postgresUser
 $encPassword = Format-UrlEncoded $postgresPassword
 $encDb = Format-UrlEncoded $postgresDb
 
-$env:TRAJIR_DATABASE_URL = if ($env:TRAJIR_DATABASE_URL) { $env:TRAJIR_DATABASE_URL } else { "postgresql://${encUser}:${encPassword}@127.0.0.1:5432/${encDb}" }
-$env:TRAJIR_S3_ENDPOINT_URL = if ($env:TRAJIR_S3_ENDPOINT_URL) { $env:TRAJIR_S3_ENDPOINT_URL } else { "http://127.0.0.1:9000" }
+$env:TRAJIR_DATABASE_URL = if ($env:TRAJIR_DATABASE_URL) { $env:TRAJIR_DATABASE_URL } else { "postgresql://${encUser}:${encPassword}@127.0.0.1:${postgresHostPort}/${encDb}" }
+$env:TRAJIR_S3_ENDPOINT_URL = if ($env:TRAJIR_S3_ENDPOINT_URL) { $env:TRAJIR_S3_ENDPOINT_URL } else { "http://127.0.0.1:${minioApiHostPort}" }
 $env:TRAJIR_S3_BUCKET = if ($env:TRAJIR_S3_BUCKET) { $env:TRAJIR_S3_BUCKET } else { "trajir" }
 $env:AWS_ACCESS_KEY_ID = if ($env:AWS_ACCESS_KEY_ID) { $env:AWS_ACCESS_KEY_ID } else { $minioUser }
 $env:AWS_SECRET_ACCESS_KEY = if ($env:AWS_SECRET_ACCESS_KEY) { $env:AWS_SECRET_ACCESS_KEY } else { $minioPassword }
 $env:AWS_DEFAULT_REGION = if ($env:AWS_DEFAULT_REGION) { $env:AWS_DEFAULT_REGION } else { "us-east-1" }
-$env:TEMPORAL_HOSTPORT = if ($env:TEMPORAL_HOSTPORT) { $env:TEMPORAL_HOSTPORT } else { "localhost:7233" }
+$env:TEMPORAL_HOSTPORT = if ($env:TEMPORAL_HOSTPORT) { $env:TEMPORAL_HOSTPORT } else { "localhost:${temporalHostPort}" }
 
 function Test-IsLoopback($target) {
     if (-not $target) { return $false }
@@ -80,7 +106,7 @@ if (($postgresPassword -eq "trajir" -or $env:AWS_SECRET_ACCESS_KEY -eq "minioadm
 }
 
 if (-not $SkipUp) {
-    Write-Host "==> docker compose up"
+    Write-Host "==> docker compose up [project: $($env:COMPOSE_PROJECT_NAME)]"
     if ($WithTemporal) {
         docker compose -f docker-compose.live.yml up -d
     } else {
@@ -99,7 +125,7 @@ if (-not $SkipUp) {
 
     Write-Host "==> wait minio healthy"
     $ok = $false
-    $minioLiveUrl = "http://127.0.0.1:9000/minio/health/live"
+    $minioLiveUrl = "http://127.0.0.1:${minioApiHostPort}/minio/health/live"
     for ($i = 1; $i -le 60; $i++) {
         try {
             $r = Invoke-WebRequest -Uri $minioLiveUrl -UseBasicParsing -TimeoutSec 2
