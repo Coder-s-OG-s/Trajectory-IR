@@ -13,7 +13,7 @@ require (
 	github.com/aws/smithy-go v1.28.11
 	github.com/gowebpki/jcs v1.0.2
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	go.temporal.io/api v1.64.4
 	go.temporal.io/sdk v1.51.0
 	modernc.org/sqlite v1.63.0
