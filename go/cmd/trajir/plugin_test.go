@@ -139,25 +139,13 @@ func TestGrokPluginContract(t *testing.T) {
 	}
 }
 
+// The plugin's MCP server must get TRAJIR_MCP_ROOT, or every MCP tool fails
+// with "TRAJIR_MCP_ROOT must be set". Claude Code fills in
+// ${CLAUDE_PROJECT_DIR} in a plugin's MCP config. The server runs trajir
+// directly because Claude Code starts MCP servers outside Git Bash, where
+// sh may not be on PATH on Windows.
 func TestPluginMCPServerSetsRoot(t *testing.T) {
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var path string
-	for {
-		candidate := filepath.Join(dir, "plugins", "claude-code", ".mcp.json")
-		if _, err := os.Stat(candidate); err == nil {
-			path = candidate
-			break
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("plugins/claude-code/.mcp.json not found")
-		}
-		dir = parent
-	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "plugins", "claude-code", ".mcp.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,11 +159,14 @@ func TestPluginMCPServerSetsRoot(t *testing.T) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	server := cfg.MCPServers["trajectory-ir"]
-	if server.Command != "trajir" || len(server.Args) != 1 || server.Args[0] != "mcp" {
-		t.Fatalf("server = %+v", server)
+	server, ok := cfg.MCPServers["trajectory-ir"]
+	if !ok {
+		t.Fatal("no trajectory-ir server")
 	}
-	if server.Env["TRAJIR_MCP_ROOT"] != "${CLAUDE_PROJECT_DIR}" {
-		t.Fatalf("TRAJIR_MCP_ROOT = %q", server.Env["TRAJIR_MCP_ROOT"])
+	if server.Command != "trajir" || len(server.Args) != 1 || server.Args[0] != "mcp" {
+		t.Fatalf("server runs %q %v, want trajir mcp", server.Command, server.Args)
+	}
+	if got := server.Env["TRAJIR_MCP_ROOT"]; got != "${CLAUDE_PROJECT_DIR}" {
+		t.Fatalf("TRAJIR_MCP_ROOT = %q, want ${CLAUDE_PROJECT_DIR}", got)
 	}
 }

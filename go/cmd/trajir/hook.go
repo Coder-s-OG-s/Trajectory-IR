@@ -59,20 +59,50 @@ func cmdHook(args []string, c cliIO) int {
 	if err != nil {
 		return fail(c, adapter, phase, err.Error())
 	}
+	sink, consoleDir := hosthook.DefaultSink(c.getenv)
+	s := hosthook.Session{
+		WorkDir:                id.WorkDir,
+		TenantID:               id.TenantID,
+		TrajectoryID:           id.TrajectoryID,
+		ProjectDir:             id.ProjectDir,
+		Getenv:                 c.getenv,
+		RespectRecordingConfig: true,
+		Owner:                  hookOwner(*owner, c.getenv),
+		Sink:                   sink,
+		Runtime:                adapter.Runtime(),
+	}
+	latched, enabled, err := s.HasLatchedRecording()
+	if err != nil {
+		return fail(c, adapter, phase, err.Error())
+	}
+	if !latched {
+		st, err := hosthook.IsRecordingEnabled(id.ProjectDir, c.getenv)
+		if err != nil {
+			return fail(c, adapter, phase, err.Error())
+		}
+		enabled = st.Enabled
+	}
+	if !enabled {
+		if err := id.Prepare(); err == nil {
+			if on, startErr := s.StartSession(); startErr == nil && on {
+				enabled = true
+			}
+		}
+		if !enabled {
+			if phase == hosthook.PhaseSessionStart {
+				fmt.Fprintf(c.stderr, "trajir: recording is OFF for this session (run `trajir record start` to record new sessions)\n")
+			}
+			return 0
+		}
+	}
 	if err := id.Prepare(); err != nil {
 		return fail(c, adapter, phase, err.Error())
 	}
-	sink, consoleDir := hosthook.DefaultSink(c.getenv)
-	s := hosthook.Session{
-		WorkDir:      id.WorkDir,
-		TenantID:     id.TenantID,
-		TrajectoryID: id.TrajectoryID,
-		Owner:        hookOwner(*owner, c.getenv),
-		Sink:         sink,
-		Runtime:      adapter.Runtime(),
-	}
 	switch phase {
 	case hosthook.PhaseSessionStart:
+		if _, err := s.StartSession(); err != nil {
+			return fail(c, adapter, phase, err.Error())
+		}
 		where := "dashboard events off"
 		if consoleDir != "" {
 			where = "dashboard data in " + consoleDir
@@ -89,6 +119,9 @@ func cmdHook(args []string, c cliIO) int {
 		rec, err := s.SealBeforeTool(ev.ToolName, ev.Args, ev.ToolUseID, ev.Annotations)
 		if err != nil {
 			return fail(c, adapter, phase, fmt.Sprintf("could not seal %s: %v", ev.ToolName, err))
+		}
+		if rec.Disabled {
+			return 0
 		}
 		if hosthook.ReplayBlocked(rec) {
 			return adapter.Block(c.stdout, c.stderr, fmt.Sprintf(

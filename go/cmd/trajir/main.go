@@ -3,6 +3,7 @@
 // Subcommands:
 //
 //	hook     record an agent host's tool call (called by host hooks)
+//	record   start, stop, or inspect recording for future sessions
 //	install  write hook and MCP config for a host into a project
 //	runs     list recorded sessions
 //	export   export one session as a .tir package
@@ -49,6 +50,8 @@ func run(args []string, c cliIO) int {
 	switch args[0] {
 	case "hook":
 		return cmdHook(args[1:], c)
+	case "record":
+		return cmdRecord(args[1:], c)
 	case "install":
 		return cmdInstall(args[1:], c)
 	case "runs":
@@ -79,6 +82,7 @@ func usage(w io.Writer) {
 
 commands:
   hook     record a tool call from an agent host (pre, post, post-failure, session-start)
+  record   start, stop, or inspect recording for new sessions (start, stop, status)
   install  write hook and MCP config for codex, cursor, copilot, gemini or claude
   runs     list recorded agent sessions in a project
   export   export one session as a .tir package

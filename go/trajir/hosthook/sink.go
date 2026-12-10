@@ -8,21 +8,29 @@ import (
 	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/emit"
 )
 
+func userHomeDir(getenv func(string) string) string {
+	if getenv != nil {
+		if home := strings.TrimSpace(getenv("HOME")); home != "" {
+			return home
+		}
+		if home := strings.TrimSpace(getenv("USERPROFILE")); home != "" {
+			return home
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return home
+}
+
 // DefaultConsoleDir is where hook runs send dashboard events unless told
 // otherwise: TRAJIR_CONSOLE_DATA, else ~/.trajir/console-data. One dir for
 // every project and agent, so one dashboard shows them all.
 func DefaultConsoleDir(getenv func(string) string) string {
-	if v := strings.TrimSpace(getenv("TRAJIR_CONSOLE_DATA")); v != "" {
-		return v
+	if getenv != nil {
+		if v := strings.TrimSpace(getenv("TRAJIR_CONSOLE_DATA")); v != "" {
+			return v
+		}
 	}
-	home := strings.TrimSpace(getenv("HOME"))
-	if home == "" {
-		home = strings.TrimSpace(getenv("USERPROFILE"))
-	}
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
-	return filepath.Join(home, ".trajir", "console-data")
+	return filepath.Join(userHomeDir(getenv), ".trajir", "console-data")
 }
 
 // DefaultSink returns the dashboard sink for hook runs and its data dir.
