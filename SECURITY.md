@@ -68,6 +68,43 @@ Based on the [Infrastructure Blueprint](infrastructure.md) and [Master Spec](doc
 - **Go**: `govulncheck ./...` runs in the CI `Go` job.
 - **Python**: `pip-audit --skip-editable` runs in the CI job **Security (pip-audit)**. Locally: `RUN_PIP_AUDIT=1 pytest test/unit/test_pip_audit.py -q` in a clean venv after `pip install -e ".[dev]"`.
 
+### G. Verifying release artifacts
+Tag releases are built by [`release.yml`](.github/workflows/release.yml). It signs
+build provenance keylessly with Sigstore through GitHub OIDC
+(`actions/attest-build-provenance`), so there is no long-lived signing key to
+leak or rotate. Each attestation is a SLSA build provenance statement
+(`https://slsa.dev/provenance/v1`) that names the repository, workflow and tag
+that built the file. One bundle covers the wheel, the sdist and the SBOMs, and it
+is attached to the release as `trajectory_ir-<tag>.sigstore.json`. When a release
+includes `trajir` Go archives, they are attested too (see
+[docs/AGENT_PLUGINS.md](docs/AGENT_PLUGINS.md)).
+
+Download the file from the [releases page](https://github.com/Coder-s-OG-s/Trajectory-IR/releases)
+and check it with the GitHub CLI:
+
+```bash
+gh attestation verify trajectory_ir-<version>-py3-none-any.whl \
+  --repo Coder-s-OG-s/Trajectory-IR \
+  --signer-workflow Coder-s-OG-s/Trajectory-IR/.github/workflows/release.yml
+```
+
+Pass `--source-ref refs/tags/v<version>` to also require the release tag. To check
+against the bundle you downloaded from the same release instead of fetching the
+attestation from GitHub:
+
+```bash
+gh attestation verify trajectory_ir-<version>.tar.gz \
+  --bundle trajectory_ir-v<version>.sigstore.json \
+  --repo Coder-s-OG-s/Trajectory-IR \
+  --signer-workflow Coder-s-OG-s/Trajectory-IR/.github/workflows/release.yml
+```
+
+A pass means the file's digest is in a provenance statement signed for that
+workflow in this repository. It does not mean the code is free of defects, and it
+is separate from `.tir` package signatures (`trajir-pkg-sig-v1`, section C).
+`v0.4.0` is the first signed release. `v0.2.1`, `v0.2.2` and `v0.3.0` predate
+signing and have no attestation.
+
 ## 4. Security Accountability for Contributors
 
 As defined in our [Contributing Guidelines](CONTRIBUTING.md):

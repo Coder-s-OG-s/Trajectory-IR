@@ -199,6 +199,23 @@ func TestLargeResultRecorded(t *testing.T) {
 	}
 }
 
+// A payload over the limit says so. Cut short, it would fail as broken JSON.
+func TestHookPayloadOverLimit(t *testing.T) {
+	old := maxPayload
+	maxPayload = 1 << 10
+	t.Cleanup(func() { maxPayload = old })
+	h := newHarness(t)
+	big := map[string]any{"command": strings.Repeat("x", 2<<10)}
+	code, _, errOut := h.run(claudeEvent(h, "t1", "Bash", big, nil), "hook", "pre", "--host", "claude")
+	if code != 2 || !strings.Contains(errOut, "too large to record") {
+		t.Fatalf("pre: exit %d %q", code, errOut)
+	}
+	code, _, errOut = h.run(claudeEvent(h, "t1", "Bash", big, map[string]any{"tool_response": "ok"}), "hook", "post", "--host", "claude")
+	if code != 0 || !strings.Contains(errOut, "too large to record") {
+		t.Fatalf("post: exit %d %q", code, errOut)
+	}
+}
+
 func TestCopilotRoundTripWithoutIDs(t *testing.T) {
 	h := newHarness(t)
 	pre := h.payload(map[string]any{"sessionId": "cp1", "toolName": "bash", "toolArgs": `{"command":"make"}`})
@@ -322,10 +339,28 @@ func TestVersionAndHelp(t *testing.T) {
 		t.Fatalf("version %q", out)
 	}
 	_, _, errOut := h.run("", "help")
-	for _, cmd := range []string{"hook", "export", "runs", "console", "mcp", "install", "verify"} {
+	for _, cmd := range []string{"hook", "record", "export", "runs", "console", "mcp", "install", "verify"} {
 		if !strings.Contains(errOut, cmd) {
 			t.Fatalf("help misses %s: %q", cmd, errOut)
 		}
+	}
+}
+
+func TestGrokTruncatedPreIsBlocked(t *testing.T) {
+	h := newHarness(t)
+	raw := h.payload(map[string]any{
+		"sessionId":          "g1",
+		"toolUseId":          "t1",
+		"toolName":           "run_terminal_command",
+		"toolInput":          map[string]any{"command": "echo hi"},
+		"toolInputTruncated": true,
+	})
+	code, out, errOut := h.run(raw, "hook", "pre", "--host", "grok", "--owner", "plugin")
+	if code != 2 || !strings.Contains(out, `"decision":"deny"`) || !strings.Contains(errOut, "truncated") {
+		t.Fatalf("code %d out %q err %q", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(h.project, ".trajir")); !os.IsNotExist(err) {
+		t.Fatalf("truncated pre wrote a run: %v", err)
 	}
 }
 
@@ -362,5 +397,82 @@ func TestTwoRegistrationsDoNotBlock(t *testing.T) {
 	}
 	if c := h.counts("claude", "claude-abc123"); c["TOOL_RESULT"] != 1 || c["DECISION"] != 1 {
 		t.Fatalf("counts = %v", c)
+	}
+}
+
+func TestRecordCLIStartStopStatus(t *testing.T) {
+	h := newHarness(t)
+	out := h.mustRun("", "record", "status", "--target", h.project)
+	if !strings.Contains(out, "recording: ON") {
+		t.Fatalf("initial status = %q", out)
+	}
+
+	out = h.mustRun("", "record", "stop")
+	if !strings.Contains(out, "recording is OFF") {
+		t.Fatalf("stop output = %q", out)
+	}
+	out = h.mustRun("", "record", "status", "--target", h.project)
+	if !strings.Contains(out, "recording: OFF") {
+		t.Fatalf("status after stop = %q", out)
+	}
+
+	// Disabled session prints loud notice on session-start and skips recording.
+	ev := claudeEvent(h, "t1", "Bash", map[string]any{"command": "ls"}, nil)
+	code, _, errOut := h.run(ev, "hook", "session-start", "--host", "claude")
+	if code != 0 || !strings.Contains(errOut, "recording is OFF") {
+		t.Fatalf("session-start code %d stderr %q", code, errOut)
+	}
+	h.mustRun(ev, "hook", "pre", "--host", "claude")
+	post := claudeEvent(h, "t1", "Bash", map[string]any{"command": "ls"}, map[string]any{"tool_response": "ok"})
+	if code, _, errOut := h.run(post, "hook", "post", "--host", "claude"); code != 0 || errOut != "" {
+		t.Fatalf("post on disabled session: code %d stderr %q", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(h.project, ".trajir", "runs", "claude", "nodes.sqlite")); !os.IsNotExist(err) {
+		t.Fatalf("disabled session created nodes.sqlite: %v", err)
+	}
+
+	// Re-enabling affects a new session.
+	h.mustRun("", "record", "start")
+	ev2 := h.payload(map[string]any{"session_id": "s2", "tool_use_id": "t2", "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}})
+	h.mustRun(ev2, "hook", "pre", "--host", "claude")
+	if c := h.counts("claude", "claude-s2"); c["DECISION"] != 1 {
+		t.Fatalf("new session counts = %v", c)
+	}
+
+	// Extra positional arg and invalid --force must fail cleanly.
+	if code, _, errOut := h.run("", "record", "stop", h.project); code != 2 || !strings.Contains(errOut, "unexpected argument") {
+		t.Fatalf("extra arg code %d stderr %q", code, errOut)
+	}
+	if code, _, errOut := h.run("", "record", "start", "--force"); code != 2 || !strings.Contains(errOut, "--force") {
+		t.Fatalf("force on start code %d stderr %q", code, errOut)
+	}
+
+	// Pending call blocks stop unless --force is passed.
+	if code, _, errOut := h.run("", "record", "stop", "--target", h.project); code != 1 || !strings.Contains(errOut, "pending") {
+		t.Fatalf("stop with pending code %d stderr %q", code, errOut)
+	}
+	h.mustRun("", "record", "stop", "--target", h.project, "--force")
+}
+
+func TestRecordDisabledAllowsUnwritableWorkspace(t *testing.T) {
+	h := newHarness(t)
+	h.mustRun("", "record", "stop")
+
+	// Unwritable .trajir (regular file blocking directory creation) must NOT block pre when recording is OFF.
+	ro := filepath.Join(h.project, "ro")
+	if err := os.MkdirAll(ro, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ro, ".trajir"), []byte("blocker"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"cwd": ro, "session_id": "ro1", "tool_use_id": "t1", "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"},
+	})
+	if code, _, errOut := h.run(string(raw), "hook", "session-start", "--host", "claude"); code != 0 || !strings.Contains(errOut, "recording is OFF") {
+		t.Fatalf("ro session-start code %d stderr %q", code, errOut)
+	}
+	if code, _, errOut := h.run(string(raw), "hook", "pre", "--host", "claude"); code != 0 {
+		t.Fatalf("ro pre blocked despite recording OFF: code %d stderr %q", code, errOut)
 	}
 }

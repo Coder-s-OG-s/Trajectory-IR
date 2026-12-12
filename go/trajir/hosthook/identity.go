@@ -79,19 +79,26 @@ func ResolveIdentity(host string, ev Event, getenv func(string) string) (Identit
 	return id, nil
 }
 
+func ensureDotTrajir(projectDir string) error {
+	dot := filepath.Join(projectDir, ".trajir")
+	if err := os.MkdirAll(dot, 0o755); err != nil {
+		return err
+	}
+	ignore := filepath.Join(dot, ".gitignore")
+	if _, err := os.Stat(ignore); errors.Is(err, fs.ErrNotExist) {
+		if err := os.WriteFile(ignore, []byte("*\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Prepare creates the work dir. When it creates <project>/.trajir it also
 // writes a .gitignore holding "*", so runs are not committed by accident.
 func (id Identity) Prepare() error {
 	if !id.workDirFromEnv {
-		dot := filepath.Join(id.ProjectDir, ".trajir")
-		if err := os.MkdirAll(dot, 0o755); err != nil {
+		if err := ensureDotTrajir(id.ProjectDir); err != nil {
 			return id.prepareErr(err)
-		}
-		ignore := filepath.Join(dot, ".gitignore")
-		if _, err := os.Stat(ignore); errors.Is(err, fs.ErrNotExist) {
-			if err := os.WriteFile(ignore, []byte("*\n"), 0o644); err != nil {
-				return id.prepareErr(err)
-			}
 		}
 	}
 	if err := os.MkdirAll(id.WorkDir, 0o700); err != nil {

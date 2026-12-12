@@ -196,6 +196,92 @@ func TestUserScopeUsesHome(t *testing.T) {
 	}
 }
 
+func TestProjectInstallPinsWorkspaceRoot(t *testing.T) {
+	dir := t.TempDir()
+	install(t, hostinstall.Options{Host: "claude", Target: dir})
+	claude := readJSON(t, filepath.Join(dir, ".mcp.json"))
+	if got := mcpRoot(t, claude["mcpServers"].(map[string]any)["trajectory-ir"].(map[string]any)); got != dir {
+		t.Fatalf("claude root = %q", got)
+	}
+
+	install(t, hostinstall.Options{Host: "cursor", Target: dir})
+	cursor := readJSON(t, filepath.Join(dir, ".cursor", "mcp.json"))
+	if got := mcpRoot(t, cursor["mcpServers"].(map[string]any)["trajectory-ir"].(map[string]any)); got != dir {
+		t.Fatalf("cursor root = %q", got)
+	}
+
+	install(t, hostinstall.Options{Host: "gemini", Target: dir})
+	gemini := readJSON(t, filepath.Join(dir, ".gemini", "settings.json"))
+	if got := mcpRoot(t, gemini["mcpServers"].(map[string]any)["trajectory-ir"].(map[string]any)); got != dir {
+		t.Fatalf("gemini root = %q", got)
+	}
+
+	install(t, hostinstall.Options{Host: "codex", Target: dir})
+	raw, err := os.ReadFile(filepath.Join(dir, ".codex", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "TRAJIR_MCP_ROOT = "+string(want)) {
+		t.Fatalf("codex config = %s", raw)
+	}
+}
+
+func mcpRoot(t *testing.T, server map[string]any) string {
+	t.Helper()
+	env, _ := server["env"].(map[string]any)
+	root, _ := env["TRAJIR_MCP_ROOT"].(string)
+	return root
+}
+
+func TestUserInstallDoesNotPinHome(t *testing.T) {
+	for _, host := range []string{"cursor", "gemini", "codex", "claude"} {
+		t.Run(host, func(t *testing.T) {
+			home := t.TempDir()
+			install(t, hostinstall.Options{Host: host, User: true, Home: home})
+			switch host {
+			case "cursor":
+				cfg := readJSON(t, filepath.Join(home, ".cursor", "mcp.json"))
+				server := cfg["mcpServers"].(map[string]any)["trajectory-ir"].(map[string]any)
+				if root := mcpRoot(t, server); root != "" {
+					t.Fatalf("user cursor root = %q", root)
+				}
+			case "gemini":
+				cfg := readJSON(t, filepath.Join(home, ".gemini", "settings.json"))
+				server := cfg["mcpServers"].(map[string]any)["trajectory-ir"].(map[string]any)
+				if root := mcpRoot(t, server); root != "" {
+					t.Fatalf("user gemini root = %q", root)
+				}
+			case "codex":
+				raw, err := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(raw), "TRAJIR_MCP_ROOT") {
+					t.Fatalf("user codex pinned a root:\n%s", raw)
+				}
+				if !strings.Contains(string(raw), "[mcp_servers.trajectory-ir]") {
+					t.Fatalf("user codex missing the server:\n%s", raw)
+				}
+			case "claude":
+				if _, err := os.Stat(filepath.Join(home, ".mcp.json")); !os.IsNotExist(err) {
+					t.Fatalf("claude user install wrote .mcp.json: %v", err)
+				}
+				raw, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(raw), "TRAJIR_MCP_ROOT") {
+					t.Fatalf("claude user settings pinned a root: %s", raw)
+				}
+			}
+		})
+	}
+}
+
 func TestUnknownHost(t *testing.T) {
 	if _, err := hostinstall.Install(hostinstall.Options{Host: "nope", Target: t.TempDir(), Command: "trajir"}); err == nil {
 		t.Fatal("unknown host accepted")
@@ -212,6 +298,86 @@ func TestOwnerNamesScope(t *testing.T) {
 	install(t, hostinstall.Options{Host: "codex", User: true, Home: home})
 	if got := commands(t, readJSON(t, filepath.Join(home, ".codex", "hooks.json")), "PreToolUse"); got[0] != "trajir hook pre --host codex --owner user" {
 		t.Fatalf("user command = %v", got)
+	}
+}
+
+func TestGrokShape(t *testing.T) {
+	dir := t.TempDir()
+	install(t, hostinstall.Options{Host: "grok", Target: dir, Command: `C:\Program Files\trajir.exe`})
+	cfg := readJSON(t, filepath.Join(dir, ".grok", "hooks", "trajir.json"))
+	pre := cfg["hooks"].(map[string]any)["PreToolUse"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+	if pre["command"] != `C:\Program Files\trajir.exe` || pre["failClosed"] != true || pre["timeout"] != float64(30) {
+		t.Fatalf("pre = %v", pre)
+	}
+	args := pre["args"].([]any)
+	if len(args) != 6 || args[0] != "hook" || args[1] != "pre" || args[2] != "--host" || args[3] != "grok" || args[4] != "--owner" || args[5] != "project" {
+		t.Fatalf("args = %v", args)
+	}
+	post := cfg["hooks"].(map[string]any)["PostToolUse"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+	if _, ok := post["failClosed"]; ok || post["timeout"] != float64(60) {
+		t.Fatalf("post = %v", post)
+	}
+	fail := cfg["hooks"].(map[string]any)["PostToolUseFailure"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+	if _, ok := fail["failClosed"]; ok || fail["timeout"] != float64(60) {
+		t.Fatalf("post-failure = %v", fail)
+	}
+	start := cfg["hooks"].(map[string]any)["SessionStart"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+	if _, ok := start["failClosed"]; ok || start["timeout"] != float64(30) {
+		t.Fatalf("session-start = %v", start)
+	}
+	toml, err := os.ReadFile(filepath.Join(dir, ".grok", "config.toml"))
+	if err != nil || !strings.Contains(string(toml), "[mcp_servers.trajectory-ir]") || !strings.Contains(string(toml), "TRAJIR_MCP_ROOT = ") || !strings.Contains(string(toml), filepath.Base(dir)) {
+		t.Fatalf("config.toml = %q, %v", toml, err)
+	}
+}
+
+func TestGrokUserInstallDoesNotPinHome(t *testing.T) {
+	home := t.TempDir()
+	install(t, hostinstall.Options{Host: "grok", User: true, Home: home})
+	toml, err := os.ReadFile(filepath.Join(home, ".grok", "config.toml"))
+	if err != nil || strings.Contains(string(toml), "TRAJIR_MCP_ROOT") {
+		t.Fatalf("config.toml = %q, %v", toml, err)
+	}
+	cfg := readJSON(t, filepath.Join(home, ".grok", "hooks", "trajir.json"))
+	pre := cfg["hooks"].(map[string]any)["PreToolUse"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+	if pre["args"].([]any)[5] != "user" {
+		t.Fatalf("owner args = %v", pre["args"])
+	}
+}
+
+func TestGrokMergeKeepsOtherHooksAndRefreshes(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, ".grok", "hooks", "trajir.json"), `{"hooks":{"PreToolUse":[{"matcher":"read_file","hooks":[{"type":"command","command":"lint.exe","args":[]}]}]}}`)
+	write(t, filepath.Join(dir, ".grok", "config.toml"), "model = \"grok\"\n")
+	install(t, hostinstall.Options{Host: "grok", Target: dir, Command: "trajir"})
+	install(t, hostinstall.Options{Host: "grok", Target: dir, Command: `D:\tools\trajir.exe`})
+	cfg := readJSON(t, filepath.Join(dir, ".grok", "hooks", "trajir.json"))
+	groups := cfg["hooks"].(map[string]any)["PreToolUse"].([]any)
+	if len(groups) != 2 {
+		t.Fatalf("groups = %v", groups)
+	}
+	kept := groups[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+	if kept["command"] != "lint.exe" {
+		t.Fatalf("user hook = %v", kept)
+	}
+	ours := groups[1].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+	if ours["command"] != `D:\tools\trajir.exe` {
+		t.Fatalf("refreshed = %v", ours)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, ".grok", "config.toml"))
+	if strings.Count(string(raw), "[mcp_servers.trajectory-ir]") != 1 || !strings.HasPrefix(string(raw), "model = \"grok\"") {
+		t.Fatalf("config.toml = %q", raw)
+	}
+}
+
+func TestGrokBadHooksWritesNothing(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, ".grok", "hooks", "trajir.json"), "[]")
+	if _, err := hostinstall.Install(hostinstall.Options{Host: "grok", Target: dir, Command: "trajir"}); err == nil || !strings.Contains(err.Error(), "trajir.json") {
+		t.Fatalf("want error naming trajir.json, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".grok", "config.toml")); !os.IsNotExist(err) {
+		t.Fatalf("config.toml written despite error: %v", err)
 	}
 }
 
