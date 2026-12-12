@@ -138,3 +138,61 @@ func TestTwoOwnersRepeatCallIsNewStep(t *testing.T) {
 		t.Fatalf("want 2 steps of 5 nodes, rows = %v", got)
 	}
 }
+
+// A finished call is reused only for the post of an owner that sealed or
+// joined it and has not posted yet. Any other post without a seal is still
+// ErrNoSeal, even when a finished call has the same tool and args.
+func TestFinishedCallNeedsJoinedOwner(t *testing.T) {
+	project, user := owners(t)
+	args := map[string]any{"command": "ls"}
+	mustSeal(t, project, "run_shell_command", args, "")
+	if _, err := project.RecordMatchedResult("run_shell_command", args, "out"); err != nil {
+		t.Fatal(err)
+	}
+	noSeal := func(s hosthook.Session) {
+		t.Helper()
+		if _, err := s.RecordMatchedResult("run_shell_command", args, "out"); !errors.Is(err, hosthook.ErrNoSeal) {
+			t.Fatalf("%s result err = %v, want ErrNoSeal", s.Owner, err)
+		}
+		if _, err := s.RecordMatchedFailure("run_shell_command", args, "boom"); !errors.Is(err, hosthook.ErrNoSeal) {
+			t.Fatalf("%s failure err = %v, want ErrNoSeal", s.Owner, err)
+		}
+	}
+	noSeal(project)
+	noSeal(user)
+
+	mustSeal(t, project, "run_shell_command", args, "")
+	mustSeal(t, user, "run_shell_command", args, "")
+	for _, s := range []hosthook.Session{project, user} {
+		if _, err := s.RecordMatchedResult("run_shell_command", args, "out"); err != nil {
+			t.Fatalf("%s post: %v", s.Owner, err)
+		}
+	}
+	noSeal(project)
+	noSeal(user)
+	got, _ := rows(t, project)
+	if len(got) != 10 {
+		t.Fatalf("want 2 steps of 5 nodes, rows = %v", got)
+	}
+}
+
+// An owner joins a pending call from another owner once. If that call is
+// left pending, for example because the other owner's hook crashed, the next
+// identical call from this owner seals a new step.
+func TestOwnerJoinsPendingCallOnce(t *testing.T) {
+	project, user := owners(t)
+	args := map[string]any{"command": "ls"}
+	stale := mustSeal(t, project, "run_shell_command", args, "")
+	joined := mustSeal(t, user, "run_shell_command", args, "")
+	if !joined.Duplicate || joined.StepN != stale.StepN {
+		t.Fatalf("first user call = %+v, want a duplicate of step %d", joined, stale.StepN)
+	}
+	next := mustSeal(t, user, "run_shell_command", args, "")
+	if next.Duplicate || !next.Sealed || next.StepN != stale.StepN+1 {
+		t.Fatalf("second user call = %+v, want a new step %d", next, stale.StepN+1)
+	}
+	third := mustSeal(t, user, "run_shell_command", args, "")
+	if third.Duplicate || third.StepN != stale.StepN+2 {
+		t.Fatalf("third user call = %+v, want a new step %d", third, stale.StepN+2)
+	}
+}
