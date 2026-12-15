@@ -74,9 +74,29 @@ type Record struct {
 	Recorded       bool                `json:"recorded,omitempty"`
 	Failed         bool                `json:"failed,omitempty"`
 	AlreadyClaimed bool                `json:"already_claimed,omitempty"`
-	Replay         bool                `json:"-"`
-	Duplicate      bool                `json:"-"`
-	Disabled       bool                `json:"-"`
+	// Joined lists the other owners whose pre hook joined this call instead
+	// of sealing it again. Posted lists the owners whose post hook has
+	// handled it. A finished call is reused only for an owner that sealed or
+	// joined it and is not in Posted yet.
+	Joined    []string `json:"joined,omitempty"`
+	Posted    []string `json:"posted,omitempty"`
+	Replay    bool     `json:"-"`
+	Duplicate bool     `json:"-"`
+	Disabled  bool     `json:"-"`
+}
+
+func hasOwner(owners []string, owner string) bool {
+	for _, o := range owners {
+		if o == owner {
+			return true
+		}
+	}
+	return false
+}
+
+// registered reports whether owner sealed or joined this call.
+func (r Record) registered(owner string) bool {
+	return r.Owner == owner || hasOwner(r.Joined, owner)
 }
 
 // ReplayBlocked reports whether a pre hook must refuse this call: it is a
@@ -172,7 +192,10 @@ func (s Session) openLog() (*nodelog.NodeLog, error) {
 // SealBeforeTool seals one tool call. It does not run the tool. An empty
 // toolUseID (a host that sends none) gets a derived id, and the post hook
 // finds the call again with RecordMatchedResult or RecordMatchedFailure.
-// A derived id cannot detect a replay: each call is a new step.
+// A derived id cannot detect a replay: each call is a new step. When another
+// owner has the same call pending and this owner has not joined it yet, this
+// is a second registration of that call, so it joins it instead of sealing a
+// new step.
 func (s Session) SealBeforeTool(name string, args map[string]any, toolUseID string, annotations map[string]any) (Record, error) {
 	safeArgs, err := jsonableMap(args)
 	if err != nil {
@@ -196,6 +219,9 @@ func (s Session) SealBeforeTool(name string, args map[string]any, toolUseID stri
 		return Record{Disabled: true}, nil
 	}
 	if toolUseID == "" {
+		if id, ok := otherOwnerCall(st, name, safeArgs, s.Owner); ok {
+			return s.join(st, id)
+		}
 		toolUseID = "d-" + callKey(name, safeArgs) + "-" + strconv.Itoa(st.NextStep)
 	}
 	if done, ok := st.Done[toolUseID]; ok {
@@ -204,7 +230,7 @@ func (s Session) SealBeforeTool(name string, args map[string]any, toolUseID stri
 	}
 	if pending, ok := st.Pending[toolUseID]; ok {
 		if pending.Owner != s.Owner {
-			pending.Duplicate = true
+			return s.join(st, toolUseID)
 		} else if retryBlocked(pending) {
 			pending.Replay = true
 		} else {
@@ -230,6 +256,21 @@ func (s Session) SealBeforeTool(name string, args map[string]any, toolUseID stri
 	if err := s.saveState(st); err != nil {
 		return Record{}, err
 	}
+	return rec, nil
+}
+
+// join adds this owner to a pending call another owner sealed and returns
+// it as a duplicate. Nothing is written to the node log.
+func (s Session) join(st *state, toolUseID string) (Record, error) {
+	rec := st.Pending[toolUseID]
+	if !hasOwner(rec.Joined, s.Owner) {
+		rec.Joined = append(rec.Joined, s.Owner)
+		st.Pending[toolUseID] = rec
+		if err := s.saveState(st); err != nil {
+			return Record{}, err
+		}
+	}
+	rec.Duplicate = true
 	return rec, nil
 }
 
@@ -266,22 +307,50 @@ func byID(id string) resolver {
 	}
 }
 
-// byCall picks the oldest pending call with this tool name and args. Hosts
-// that send no id on the post hook are matched this way.
-func byCall(name string, args map[string]any) resolver {
+// byCall picks the call a post hook with no id is about. Hosts that send no
+// id on the post hook are matched this way, by tool name and args.
+//
+// First choice is the oldest call, pending or finished, that this owner
+// sealed or joined and has not posted yet. A finished one is the post of a
+// second registration: the other owner already recorded the call, so
+// nothing more is written, as for a host that sends an id. Failing that, the
+// oldest pending call with this tool and args is picked. A finished call
+// that this owner did not seal or join is never picked, so a post with no
+// seal is still ErrNoSeal.
+func byCall(owner, name string, args map[string]any) resolver {
 	return func(st *state) (string, error) {
 		safeArgs, err := jsonableMap(args)
 		if err != nil {
 			return "", err
 		}
 		key := callKey(name, safeArgs)
+		match := func(rec Record) bool {
+			return rec.ToolName == name && callKey(rec.ToolName, rec.Args) == key
+		}
 		best, bestStep := "", 0
-		for id, rec := range st.Pending {
-			if rec.ToolName != name || callKey(rec.ToolName, rec.Args) != key {
-				continue
-			}
+		pick := func(id string, rec Record) {
 			if best == "" || rec.StepN < bestStep {
 				best, bestStep = id, rec.StepN
+			}
+		}
+		for id, rec := range st.Pending {
+			if match(rec) && rec.registered(owner) {
+				pick(id, rec)
+			}
+		}
+		for id, rec := range st.Done {
+			// A finished call with no Posted list predates this field.
+			// It is treated as fully posted.
+			if match(rec) && rec.registered(owner) && len(rec.Posted) > 0 && !hasOwner(rec.Posted, owner) {
+				pick(id, rec)
+			}
+		}
+		if best != "" {
+			return best, nil
+		}
+		for id, rec := range st.Pending {
+			if match(rec) {
+				pick(id, rec)
 			}
 		}
 		if best == "" {
@@ -289,6 +358,22 @@ func byCall(name string, args map[string]any) resolver {
 		}
 		return best, nil
 	}
+}
+
+// otherOwnerCall returns the oldest pending call with this tool name and
+// args that another owner sealed and this owner has not joined.
+func otherOwnerCall(st *state, name string, args map[string]any, owner string) (string, bool) {
+	key := callKey(name, args)
+	best, bestStep := "", 0
+	for id, rec := range st.Pending {
+		if rec.registered(owner) || rec.ToolName != name || callKey(rec.ToolName, rec.Args) != key {
+			continue
+		}
+		if best == "" || rec.StepN < bestStep {
+			best, bestStep = id, rec.StepN
+		}
+	}
+	return best, best != ""
 }
 
 // callKey identifies a call by tool name and canonical args.
@@ -317,6 +402,13 @@ func (s Session) pendingFor(resolve resolver) (*state, Record, bool, error) {
 		return nil, Record{}, false, err
 	}
 	if done, ok := st.Done[toolUseID]; ok {
+		if len(done.Posted) > 0 && !hasOwner(done.Posted, s.Owner) {
+			done.Posted = append(done.Posted, s.Owner)
+			st.Done[toolUseID] = done
+			if err := s.saveState(st); err != nil {
+				return nil, Record{}, false, err
+			}
+		}
 		return st, done, true, nil
 	}
 	pending, ok := st.Pending[toolUseID]
@@ -330,6 +422,7 @@ func (s Session) pendingFor(resolve resolver) (*state, Record, bool, error) {
 }
 
 func (s Session) closePending(st *state, toolUseID string, done Record) error {
+	done.Posted = append(done.Posted, s.Owner)
 	st.Done[toolUseID] = done
 	delete(st.Pending, toolUseID)
 	return s.saveState(st)
@@ -343,7 +436,7 @@ func (s Session) RecordToolResult(toolUseID string, result any) (Record, error) 
 
 // RecordMatchedResult is RecordToolResult for a post hook with no id.
 func (s Session) RecordMatchedResult(name string, args map[string]any, result any) (Record, error) {
-	return s.recordResult(byCall(name, args), result)
+	return s.recordResult(byCall(s.Owner, name, args), result)
 }
 
 func (s Session) recordResult(resolve resolver, result any) (Record, error) {
@@ -403,7 +496,7 @@ func (s Session) RecordToolFailure(toolUseID string, errVal any) (Record, error)
 
 // RecordMatchedFailure is RecordToolFailure for a post hook with no id.
 func (s Session) RecordMatchedFailure(name string, args map[string]any, errVal any) (Record, error) {
-	return s.recordFailure(byCall(name, args), errVal)
+	return s.recordFailure(byCall(s.Owner, name, args), errVal)
 }
 
 func (s Session) recordFailure(resolve resolver, errVal any) (Record, error) {
