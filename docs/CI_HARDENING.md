@@ -79,16 +79,22 @@ hash-pinned (pip `--require-hashes`) or checksummed (release tarballs):
 | govulncheck | `ci.yml` | `go install …@v1.7.0` |
 | dco-check / pip-audit / build / twine | `ci.yml` / `release.yml` | `.github/ci-requirements/*.txt` + `--require-hashes` |
 | syft | `release.yml` | version + sha256 of linux_amd64 tarball |
+| pip itself | all workflows | `.github/ci-requirements/pip.txt` + `--require-hashes` |
+| project deps (`dev`, `postgres`, `s3` extras) | `ci.yml` | `.github/ci-requirements/project-dev.txt` + `--require-hashes`, then `pip install --no-deps -e .` |
+| project runtime deps (`postgres`, `s3` extras) | `security-scan.yml` | `.github/ci-requirements/project-runtime.txt` + `--require-hashes`, then `pip install --no-deps -e .` |
 
 Regenerate notes: [`.github/ci-requirements/README.md`](../.github/ci-requirements/README.md).
 
-### Intentional exceptions
+### Project dependency locks
 
-- `pip install -e ".[dev]"` / `".[postgres,s3]"` installs the **project tree** from
-  `pyproject.toml`. Runtime deps move via Dependabot (`pip` ecosystem), not
-  per-workflow hash digests. Full project lockfile hashing is a separate follow-up.
-- `pip install --upgrade pip` stays unpinned: we want the installer current on
-  the runner image; the packages we care about are pinned above.
+CI installs the project's dependencies from hashed locks, then the package
+itself with `pip install --no-deps -e .`, so nothing in the tree resolves at
+install time (#197). The locks are universal (Python 3.11+, any platform), so
+the 3.11 and 3.12 jobs share them.
+
+When you change dependencies in `pyproject.toml`, or pip-audit flags a locked
+version, regenerate the locks with the commands in
+[`.github/ci-requirements/README.md`](../.github/ci-requirements/README.md).
 
 Track remaining Scorecard work under
 [OpenSSF security bar](https://github.com/Coder-s-OG-s/Trajectory-IR/milestone/10)
@@ -150,7 +156,7 @@ What still holds these checks back:
 
 | Check | Blocker |
 |-------|---------|
-| Pinned-Dependencies | Actions are SHA pinned. `pip install -e ".[dev]"` and `pip install --upgrade pip` are not. Scorecard counts an editable install as pinned only with `--no-deps`, which would skip pytest and ruff. Lockfile hashing is #197. |
+| Pinned-Dependencies | Actions, CLI tools, pip, and project deps are pinned (#197). Should reach 10 on the next Scorecard run after this lands. |
 | Code-Review | Score 6 (7 of 11 approved changesets). Needs a higher share of approved reviews on recent changesets. |
 | CII-Best-Practices | Passing badge. Silver and Gold are the next levels. |
 | Branch-Protection | Admins are exempt, approving reviews are not required, code owner review is not required, last-push approval is off. |

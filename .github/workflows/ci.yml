@@ -45,7 +45,7 @@ jobs:
 
       - name: Install dco-check
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --require-hashes -r .github/ci-requirements/pip.txt
           pip install --require-hashes -r .github/ci-requirements/dco-check.txt
 
       # Dependabot signs as support@github.com but authors as
@@ -80,8 +80,9 @@ jobs:
 
       - name: Install package and dev tools
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          python -m pip install --require-hashes -r .github/ci-requirements/pip.txt
+          pip install --require-hashes -r .github/ci-requirements/project-dev.txt
+          pip install --no-deps -e .
 
       - name: Ruff lint
         run: ruff check pkg test conformance examples integrations/hosthook integrations/adk integrations/claude integrations/attach integrations/projection_eval scripts/write_claude_local_config.py scripts/local_attach_session.py
@@ -130,7 +131,7 @@ jobs:
 
       - name: Build sdist and wheel
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --require-hashes -r .github/ci-requirements/pip.txt
           pip install --require-hashes -r .github/ci-requirements/build.txt
           python -m build
 
@@ -140,7 +141,7 @@ jobs:
       - name: Install wheel into clean environment and smoke import
         run: |
           python -m venv .venv-smoke
-          .venv-smoke/bin/pip install --upgrade pip
+          .venv-smoke/bin/python -m pip install --require-hashes -r .github/ci-requirements/pip.txt
           .venv-smoke/bin/pip install dist/trajectory_ir-*.whl
           SMOKE_PY="$PWD/.venv-smoke/bin/python"
           SMOKE_DIR=$(mktemp -d)
@@ -186,12 +187,13 @@ jobs:
 
       - name: Install package and audit tooling
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --require-hashes -r .github/ci-requirements/pip.txt
           # setuptools + pip-audit pinned with hashes (#375).
           pip install --require-hashes -r .github/ci-requirements/pip-audit.txt
-          # Project tree from pyproject.toml — intentional unhashed exception
-          # (Dependabot owns runtime bumps). See docs/CI_HARDENING.md.
-          pip install -e ".[dev]"
+          # Project deps from the hashed lock, then the package itself with
+          # --no-deps (#197). See docs/CI_HARDENING.md.
+          pip install --require-hashes -r .github/ci-requirements/project-dev.txt
+          pip install --no-deps -e .
 
       - name: Run pip-audit on installed dependency tree
         run: |
@@ -228,8 +230,9 @@ jobs:
 
       - name: Install package for fixture generation
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          python -m pip install --require-hashes -r .github/ci-requirements/pip.txt
+          pip install --require-hashes -r .github/ci-requirements/project-dev.txt
+          pip install --no-deps -e .
 
       - name: Generate cross language .tir fixture (Python export_tir)
         run: python scripts/gen_tir_fixture.py
@@ -316,8 +319,9 @@ jobs:
 
       - name: Install package and dev tools
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          python -m pip install --require-hashes -r .github/ci-requirements/pip.txt
+          pip install --require-hashes -r .github/ci-requirements/project-dev.txt
+          pip install --no-deps -e .
 
       - name: E2E crash/resume tests
         run: pytest test/e2e -q
@@ -367,8 +371,9 @@ jobs:
 
       - name: Install package with Postgres extra
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev,postgres]"
+          python -m pip install --require-hashes -r .github/ci-requirements/pip.txt
+          pip install --require-hashes -r .github/ci-requirements/project-dev.txt
+          pip install --no-deps -e .
 
       - name: Live Postgres NodeLog tests
         run: pytest test/integration/test_postgres_live.py -q
@@ -432,8 +437,9 @@ jobs:
 
       - name: Install package with S3 extra
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev,s3]"
+          python -m pip install --require-hashes -r .github/ci-requirements/pip.txt
+          pip install --require-hashes -r .github/ci-requirements/project-dev.txt
+          pip install --no-deps -e .
 
       - name: Create bucket (idempotent, s3mock also creates it from initialBuckets)
         run: |
