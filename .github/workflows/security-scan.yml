@@ -78,7 +78,7 @@ jobs:
 
       - name: Install zizmor
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --require-hashes -r .github/ci-requirements/pip.txt
           pip install --require-hashes -r .github/ci-requirements/zizmor.txt
 
       - name: Audit workflows (advisory first wave)
@@ -103,10 +103,12 @@ jobs:
       # which pulls in unrelated packages that were never part of this project.
       - name: Install runtime dependencies
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --require-hashes -r .github/ci-requirements/pip.txt
           pip install --require-hashes -r .github/ci-requirements/pip-licenses.txt
-          # Project extras from pyproject.toml — intentional unhashed exception.
-          pip install ".[postgres,s3]"
+          # Runtime deps (postgres + s3 extras) from the hashed lock, then the
+          # package itself with --no-deps (#197).
+          pip install --require-hashes -r .github/ci-requirements/project-runtime.txt
+          pip install --no-deps -e .
 
       # CNCF allowlist: permissive licenses only. psycopg/psycopg-binary are
       # LGPL-3.0-only, which is not on the allowlist and has no CNCF
