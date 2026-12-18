@@ -24,6 +24,11 @@ its tag when it is published. **Do not create or publish the release by hand bef
 the workflow finishes**, or it locks without the files. The title and notes can still
 be edited afterwards. If a published release is wrong, ship a new patch version.
 
+If `github-release` fails partway, it can leave a draft with some of the files.
+**Re-run the failed job; do not publish that draft by hand.** The re-run reuses the
+draft, uploads every file again, and then publishes. Publishing it by hand locks the
+release incomplete, and the tag cannot be used again.
+
 ### Verify after a tag push (#153 / #159)
 
 ```bash
@@ -148,7 +153,8 @@ python -c "import trajectory_ir; print('ok')"
 ### Trusted Publishing
 
 `.github/workflows/release.yml` can upload the wheel and sdist on a `v*` tag.
-The publish job runs only when the repository variable `ENABLE_PYPI` is `true`.
+The publish job runs after `github-release` succeeds, and only when the repository
+variable `ENABLE_PYPI` is `true`.
 It uses GitHub's OIDC token. It does not read a PyPI password from the repo.
 
 Before you set that variable:

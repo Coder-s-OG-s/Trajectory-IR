@@ -147,9 +147,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # Runs after the GitHub Release so a failed build or release never leaves a
+  # version on PyPI alone.
   pypi-publish:
     name: Publish to PyPI
-    needs: python-dist
+    needs: github-release
     if: vars.ENABLE_PYPI == 'true'
     runs-on: ubuntu-latest
     environment: pypi
