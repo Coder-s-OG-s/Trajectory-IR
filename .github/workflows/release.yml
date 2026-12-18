@@ -22,6 +22,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -86,12 +88,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: "1.26.12"
-          cache-dependency-path: go/go.sum
+          # No module or build cache in a release job: a cache entry written
+          # by a PR or branch run could otherwise end up in signed binaries.
+          cache: false
 
       - name: Build linux, macOS and Windows binaries
         run: bash scripts/release_binaries.sh "$GITHUB_REF_NAME" dist-go
