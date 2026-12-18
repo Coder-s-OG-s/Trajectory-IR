@@ -31,6 +31,7 @@ jobs:
   dco:
     name: DCO
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: github.event_name == 'pull_request'
     steps:
       - name: Checkout
@@ -62,6 +63,7 @@ jobs:
   quality:
     name: Quality (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -118,6 +120,7 @@ jobs:
   package-smoke:
     name: Package smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -174,6 +177,7 @@ jobs:
   security-pip-audit:
     name: Security (pip-audit)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -203,6 +207,7 @@ jobs:
   go:
     name: Go
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -301,6 +306,7 @@ jobs:
   conformance:
     name: Conformance & E2E (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -342,6 +348,7 @@ jobs:
   integration-postgres:
     name: Integration (Postgres)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16.6
@@ -396,6 +403,7 @@ jobs:
     # matching (see docs/maintainer-branch-protection.md).
     name: Integration (MinIO)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       TRAJIR_S3_ENDPOINT_URL: http://127.0.0.1:9090
       TRAJIR_S3_BUCKET: trajir
