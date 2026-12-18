@@ -3,7 +3,12 @@ name: PR Approval Label Apply
 permissions:
   contents: read
 
-on:
+# workflow_run runs with a write token after a fork's PR Approval Label run.
+# Reviewed safe: the job checks out nothing and runs no PR code. The PR
+# number from the run name is fork-influenced, so the script checks that
+# PR's state and trusted approvals through the API before it labels
+# (docs/CI_HARDENING.md).
+on: # zizmor: ignore[dangerous-triggers]
   workflow_run:
     workflows: ["PR Approval Label"]
     types: [completed]

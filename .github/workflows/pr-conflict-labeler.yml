@@ -3,7 +3,10 @@ name: PR Conflict Labeler
 permissions:
   contents: read
 
-on:
+# pull_request_target gives fork PRs a token that can label. Reviewed safe:
+# the job checks out nothing and runs no PR code. It reads the PR number
+# from the event and asks the API for mergeability (docs/CI_HARDENING.md).
+on: # zizmor: ignore[dangerous-triggers]
   push:
     branches:
       - main
