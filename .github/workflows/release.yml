@@ -15,7 +15,7 @@ jobs:
     name: Build Python dist
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       # Build provenance attestation (Scorecard Signed-Releases).
       id-token: write
       attestations: write
@@ -75,19 +75,12 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-      - name: Attach dist and SBOMs to GitHub Release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
-        with:
-          files: dist/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
   # The trajir binary the agent plugins run (docs/AGENT_PLUGINS.md).
   go-binaries:
     name: Build trajir binaries
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       id-token: write
       attestations: write
     steps:
@@ -115,16 +108,50 @@ jobs:
         with:
           subject-path: dist-go/trajir_*
 
-      - name: Attach binaries to GitHub Release
+      - name: Upload binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-binaries
+          path: dist-go/*
+          if-no-files-found: error
+
+  # Immutable releases lock their assets once published, so every file is
+  # attached here in one step. The action uploads to a draft, then publishes.
+  # Do not attach release files from any other job.
+  github-release:
+    name: Publish GitHub Release
+    needs: [python-dist, go-binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist
+
+      - name: Download the binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-binaries
+          path: dist-go
+
+      - name: Attach all files and publish
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
-          files: dist-go/*
+          files: |
+            dist/*
+            dist-go/*
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # Runs after the GitHub Release so a failed build or release never leaves a
+  # version on PyPI alone.
   pypi-publish:
     name: Publish to PyPI
-    needs: python-dist
+    needs: github-release
     if: vars.ENABLE_PYPI == 'true'
     runs-on: ubuntu-latest
     environment: pypi
