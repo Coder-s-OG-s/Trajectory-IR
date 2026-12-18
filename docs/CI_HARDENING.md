@@ -146,6 +146,34 @@ Active OpenSSF work tracks under milestone
 [OpenSSF security bar](https://github.com/Coder-s-OG-s/Trajectory-IR/milestone/10).
 Project Security Insights metadata: root [`SECURITY_INSIGHTS.yml`](../SECURITY_INSIGHTS.yml).
 
+## Untrusted input in workflows
+
+Reviewed against OSPS Baseline `OSPS-BR-01` (#372): CI must validate inputs
+and branch names before it uses them.
+
+- No workflow takes `workflow_dispatch` inputs, and none uses a branch name
+  (`github.head_ref`) in a command, path or script.
+- Values from events reach `run:` steps only through `env:`, never by
+  expanding `${{ }}` inside the script. (The one `${{ }}` in a `run:` step is
+  `env.PYTHON_COV_FAIL_UNDER`, a constant set in `ci.yml`.) The release tag goes through `env:`
+  and the PyPI job checks it against `^[0-9]+\.[0-9]+\.[0-9]+$` before it uses it.
+- Event fields used in expressions are PR numbers, booleans, review states and
+  author associations, for concurrency groups and `if:` conditions.
+
+Three labeler workflows run with a write token on events a fork can start.
+zizmor reports each as `dangerous-triggers`. They carry a
+`# zizmor: ignore[dangerous-triggers]` comment after this review:
+
+| Workflow | Trigger | Why it is safe |
+|----------|---------|----------------|
+| `pr-needs-review-label.yml` | `pull_request_target` | Checks out nothing and runs no PR code. Reads only the PR number and draft flag. |
+| `pr-conflict-labeler.yml` | `pull_request_target` | Checks out nothing and runs no PR code. Reads the PR number and asks the API for mergeability. |
+| `pr-approval-label-apply.yml` | `workflow_run` | Checks out nothing and runs no PR code. A fork can choose the PR number in the run name, so the script looks the PR up through the API and labels it only if it is open and has an approval from an `OWNER`, `MEMBER` or `COLLABORATOR`. |
+
+A change to one of these files that checks out the PR, runs its code, or
+passes an event field into a script needs a new review, and the ignore comment
+should come out until it has one.
+
 ## Scorecard blockers
 
 Live score and per-check results:
