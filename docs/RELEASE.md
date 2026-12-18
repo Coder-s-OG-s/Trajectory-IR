@@ -14,8 +14,15 @@ On every push of a tag matching `v*`:
 3. Generate CycloneDX SBOMs into `dist/` (syft, pinned by sha256)
 4. Attest build provenance for `dist/*` (Sigstore keyless via GitHub OIDC) and copy
    the bundle to `dist/trajectory_ir-<tag>.sigstore.json`
-5. Upload Actions artifacts (`python-dist`)
-6. Attach `dist/*` to the GitHub Release for that tag (`softprops/action-gh-release`)
+5. Build the `trajir` binaries and `SHA256SUMS` into `dist-go/`, and attest them
+6. Upload Actions artifacts (`python-dist`, `go-binaries`)
+7. Once both builds pass, the `github-release` job attaches `dist/*` and `dist-go/*`
+   to a draft release and publishes it (`softprops/action-gh-release`)
+
+All files go up in that one job because an immutable release locks its assets and
+its tag when it is published. **Do not create or publish the release by hand before
+the workflow finishes**, or it locks without the files. The title and notes can still
+be edited afterwards. If a published release is wrong, ship a new patch version.
 
 ### Verify after a tag push (#153 / #159)
 
@@ -40,8 +47,8 @@ assets (empty asset list). **`v0.2.1`** is the Phase 1C proof cut for #159:
 green `Release` workflow + non-empty wheel/sdist.
 
 If the workflow is green but assets are missing, check that a GitHub Release
-object exists for the tag (the action creates/updates it) and that
-`permissions: contents: write` remains on the workflow.
+object exists for the tag (the action creates it) and that
+`permissions: contents: write` remains on the `github-release` job.
 
 ## Preconditions
 
@@ -83,13 +90,13 @@ git tag -a v0.2.0 -m "Trajectory IR v0.2.0 Phase 1B Go primary SDK"
 git push origin v0.2.0
 ```
 
-Create or update a **GitHub Release** for the tag:
+Wait for **release.yml** to publish the **GitHub Release** for the tag, then edit it:
 
 1. Title: `v0.2.0` (or the version you are cutting)
 2. Body: paste or adapt [RELEASE_NOTES_0.2.0.md](RELEASE_NOTES_0.2.0.md)
    (older notes: [RELEASE_NOTES_0.1.1.md](RELEASE_NOTES_0.1.1.md), [RELEASE_NOTES_0.1.0.md](RELEASE_NOTES_0.1.0.md))
-3. Prefer letting **release.yml** attach wheel + sdist automatically on tag push.
-   Source zip remains automatic from GitHub.
+3. Leave the files alone. **release.yml** attached them, and an immutable release
+   does not accept more. Source zip remains automatic from GitHub.
 4. Confirm assets: `gh release view vX.Y.Z --json assets`
 
 ### Historical: v0.1.0
