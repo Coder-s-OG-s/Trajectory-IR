@@ -22,7 +22,7 @@ Milestone: **[Phase CI/CD harden](https://github.com/Coder-s-OG-s/Trajectory-IR/
 | Workflow | File | Role |
 |----------|------|------|
 | **CI** | `.github/workflows/ci.yml` | DCO, Quality, Package smoke, pip-audit, Go (+ race), Go fuzz (tir), Conformance, Postgres, MinIO[^minio] |
-| **Release** | `.github/workflows/release.yml` | Build dist, SBOM, attach to GitHub Release |
+| **Release** | `.github/workflows/release.yml` | Build dist, SBOM, attach to GitHub Release, publish to PyPI when `ENABLE_PYPI` is `true` |
 | **Scorecard** | `.github/workflows/scorecard.yml` | OpenSSF Scorecard SARIF |
 | **CodeQL** | `.github/workflows/codeql.yml` | Go + Python static analysis |
 | **Security scan** | `.github/workflows/security-scan.yml` | gitleaks CLI (no paid license), actionlint, zizmor, dependency license scan (Python + Go) vs [CNCF allowlist](THIRD_PARTY_LICENSES.md) |
@@ -162,7 +162,7 @@ What still holds these checks back:
 | Branch-Protection | Admins are exempt, approving reviews are not required, code owner review is not required, last-push approval is off. |
 | Contributors | One organization: elitefolks. |
 | Signed-Releases | `v0.4.0` carries a Sigstore bundle and SLSA provenance (#373). `v0.2.1`, `v0.2.2`, and `v0.3.0` have neither, and a workflow edit does not change published releases. |
-| Packaging | Not scored. `release.yml` uploads a GitHub Release. Scorecard looks for a registry publish: PyPI, npm, GoReleaser, `docker push`, or `cargo publish` (#378). |
+| Packaging | `scorecard --local=.` (v5.7.0) on `main` at `86f0a22` detects the `pypa/gh-action-pypi-publish` step in `release.yml`. The hosted check also needs at least one successful `release.yml` run, from any ref, and `v0.2.1`, `v0.2.2` and `v0.3.0` have one, so Packaging should leave -1 on the next Scorecard run without waiting for a PyPI upload (#378, #533). |
 
 ## References
 
