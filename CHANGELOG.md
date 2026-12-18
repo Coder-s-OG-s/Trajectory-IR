@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SECURITY.md` section G: how to verify a release with `gh attestation verify`
   (wheel, sdist, SBOMs, and the attached `.sigstore.json` bundle). `docs/RELEASE.md`
   lists the SBOM and provenance steps the release workflow runs (#373).
+- Releases attach `<name>.intoto.jsonl` (the signed SLSA provenance envelope)
+  next to each `.sigstore.json` bundle, and the `trajir` binaries now get their
+  own `trajir-<tag>.sigstore.json` bundle. Scorecard Signed-Releases counts
+  provenance only under `.intoto.jsonl` (#376).
 
 ## [0.4.0] - 2026-11-27
 
