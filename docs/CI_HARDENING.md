@@ -156,7 +156,7 @@ What still holds these checks back:
 
 | Check | Blocker |
 |-------|---------|
-| Pinned-Dependencies | Actions, CLI tools, pip, and project deps are pinned (#197). Should reach 10 on the next Scorecard run after this lands. |
+| Pinned-Dependencies | Actions, CLI tools, pip, and project deps are pinned (#197). `scorecard --local=.` (v5.7.0) on `main` at `86f0a22` reports 10: "all dependencies are pinned". |
 | Code-Review | Score 6 (7 of 11 approved changesets). Needs a higher share of approved reviews on recent changesets. |
 | CII-Best-Practices | Passing badge. Silver and Gold are the next levels. |
 | Branch-Protection | Admins are exempt, approving reviews are not required, code owner review is not required, last-push approval is off. |
