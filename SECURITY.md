@@ -76,8 +76,11 @@ leak or rotate. Each attestation is a SLSA build provenance statement
 (`https://slsa.dev/provenance/v1`) that names the repository, workflow and tag
 that built the file. One bundle covers the wheel, the sdist and the SBOMs, and it
 is attached to the release as `trajectory_ir-<tag>.sigstore.json`. When a release
-includes `trajir` Go archives, they are attested too (see
-[docs/AGENT_PLUGINS.md](docs/AGENT_PLUGINS.md)).
+includes `trajir` Go archives, they are attested too, and their bundle is attached
+as `trajir-<tag>.sigstore.json` (see [docs/AGENT_PLUGINS.md](docs/AGENT_PLUGINS.md)).
+Each bundle also ships as `<name>.intoto.jsonl`: the same signed DSSE envelope
+(the in-toto statement plus its signature) on one line, without the certificate
+and transparency log entry. Use the `.sigstore.json` file with `gh attestation verify`.
 
 Download the file from the [releases page](https://github.com/Coder-s-OG-s/Trajectory-IR/releases)
 and check it with the GitHub CLI:
@@ -103,7 +106,8 @@ A pass means the file's digest is in a provenance statement signed for that
 workflow in this repository. It does not mean the code is free of defects, and it
 is separate from `.tir` package signatures (`trajir-pkg-sig-v1`, section C).
 `v0.4.0` is the first signed release. `v0.2.1`, `v0.2.2` and `v0.3.0` predate
-signing and have no attestation.
+signing and have no attestation. Releases after `v0.4.0` also carry the
+`.intoto.jsonl` files and the `trajir` bundle.
 
 ## 4. Security Accountability for Contributors
 

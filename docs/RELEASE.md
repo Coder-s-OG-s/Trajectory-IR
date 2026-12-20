@@ -12,9 +12,11 @@ On every push of a tag matching `v*`:
 1. Build sdist + wheel (`python -m build`)
 2. `twine check dist/*`
 3. Generate CycloneDX SBOMs into `dist/` (syft, pinned by sha256)
-4. Attest build provenance for `dist/*` (Sigstore keyless via GitHub OIDC) and copy
-   the bundle to `dist/trajectory_ir-<tag>.sigstore.json`
-5. Build the `trajir` binaries and `SHA256SUMS` into `dist-go/`, and attest them
+4. Attest build provenance for `dist/*` (Sigstore keyless via GitHub OIDC), copy
+   the bundle to `dist/trajectory_ir-<tag>.sigstore.json`, and write its DSSE
+   envelope to `dist/trajectory_ir-<tag>.intoto.jsonl`
+5. Build the `trajir` binaries and `SHA256SUMS` into `dist-go/`, attest them, and
+   add `trajir-<tag>.sigstore.json` and `trajir-<tag>.intoto.jsonl`
 6. Upload Actions artifacts (`python-dist`, `go-binaries`)
 7. Once both builds pass, the `github-release` job attaches `dist/*` and `dist-go/*`
    to a draft release and publishes it (`softprops/action-gh-release`)
@@ -44,7 +46,10 @@ gh attestation verify trajectory_ir-X.Y.Z-py3-none-any.whl \
   --signer-workflow Coder-s-OG-s/Trajectory-IR/.github/workflows/release.yml
 ```
 
-The release must also list `trajectory_ir-vX.Y.Z.sigstore.json`. Consumer
+The release must also list `trajectory_ir-vX.Y.Z.sigstore.json`,
+`trajectory_ir-vX.Y.Z.intoto.jsonl`, `trajir-vX.Y.Z.sigstore.json` and
+`trajir-vX.Y.Z.intoto.jsonl`. Scorecard Signed-Releases looks at the last five
+releases and gives full credit only to one with an `.intoto.jsonl` file. Consumer
 verification steps live in [SECURITY.md](../SECURITY.md#g-verifying-release-artifacts).
 
 **History:** `v0.2.0` was cut as a Phase 1B library tag without release.yml
