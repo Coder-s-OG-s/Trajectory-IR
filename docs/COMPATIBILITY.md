@@ -79,4 +79,4 @@ Each one is in `CHANGELOG.md`. Only the import move is marked **BREAKING** there
 ## Open questions for maintainers
 
 - Should `trajir verify` warn when a package is older than the reader's format, even when it still verifies?
--How long do we keep conformance fixtures from old formats in `testdata/`?
+- How long do we keep conformance fixtures from old formats in `testdata/`?
