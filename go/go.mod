@@ -14,7 +14,7 @@ require (
 	github.com/gowebpki/jcs v1.0.2
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	go.temporal.io/api v1.64.4
+	go.temporal.io/api v1.64.6
 	go.temporal.io/sdk v1.53.0
 	modernc.org/sqlite v1.64.0
 )
