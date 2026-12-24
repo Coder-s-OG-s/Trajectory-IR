@@ -1,6 +1,8 @@
 # Compatibility
 
-**Status: proposal.** Section 1 describes what is true on `main` today. Section 2 is a policy maintainers have not agreed yet. Nothing in section 2 is a promise until this note changes to say it is adopted.
+**Status: proposal.** Section 1 describes what is true on `main` today.
+Section 2 is a policy maintainers have not agreed yet. Nothing in section 2
+is a promise until this note changes to say it is adopted.
 
 Trajectory IR is pre-1.0. Releases are `0.x`, the spec is `spec-v0.2-draft`, and breaking changes have shipped in minor releases.
 
@@ -16,8 +18,9 @@ Every `.tir` names its format twice:
 `0.1` has been the value since the first release. It has never been bumped.
 
 Since spec 1.12 (§9, [#566](https://github.com/Coder-s-OG-s/Trajectory-IR/pull/566)), both readers check `package_format` before reading any node. It must be in `manifest.json` and `COMPAT.json`, the two must match, it must be `MAJOR.MINOR`, and MAJOR must be `0`. A newer minor such as `0.9` still loads.
-
-Anything else fails with `tir.ErrFormat` in Go, `TirFormatError` in Python, and `UNSUPPORTED_FORMAT` from `trajir verify`. Every package written by 0.1.0 through 0.4.0 passes this check.
+Anything else fails with `tir.ErrFormat` in Go, `TirFormatError` in Python, and
+`UNSUPPORTED_FORMAT` from `trajir verify`. Every package written by 0.1.0
+through 0.4.0 passes this check.
 
 `min_runtime`, when present, is checked against reader version `0.4.0` (spec 1.13, [#563](https://github.com/Coder-s-OG-s/Trajectory-IR/issues/563)).
 
@@ -75,6 +78,5 @@ Each one is in `CHANGELOG.md`. Only the import move is marked **BREAKING** there
 
 ## Open questions for maintainers
 
-- Bump `package_format` to `0.2` for the unreleased integer fix, or treat it as rule 4?
 - Should `trajir verify` warn when a package is older than the reader's format, even when it still verifies?
-- How long do we keep conformance fixtures from old formats in `testdata/`?
+-How long do we keep conformance fixtures from old formats in `testdata/`?
