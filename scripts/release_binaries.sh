@@ -24,6 +24,8 @@ TARGETS=(
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
+# release.yml passes a relative path, and the Windows zip step runs from $WORK.
+OUT="$(cd "$OUT" && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
