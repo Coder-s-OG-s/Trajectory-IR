@@ -21,10 +21,11 @@ On every push of a tag matching `v*`:
 7. Once both builds pass, the `github-release` job attaches `dist/*` and `dist-go/*`
    to a draft release and publishes it (`softprops/action-gh-release`)
 
-All files go up in that one job because an immutable release locks its assets and
-its tag when it is published. **Do not create or publish the release by hand before
-the workflow finishes**, or it locks without the files. The title and notes can still
-be edited afterwards. If a published release is wrong, ship a new patch version.
+All files go up in that one job because release immutability is on for this
+repository. A release locks its assets and its tag when it is published. **Do not
+create or publish the release by hand before the workflow finishes**, or it locks
+without the files. The title and notes can still be edited afterwards. If a published
+release is wrong, ship a new patch version.
 
 If `github-release` fails partway, it can leave a draft with some of the files.
 **Re-run the failed job; do not publish that draft by hand.** The re-run reuses the
@@ -164,16 +165,22 @@ It uses GitHub's OIDC token. It does not read a PyPI password from the repo.
 
 Before you set that variable:
 
-1. Create the PyPI project `trajectory-ir` if the name is still free.
-2. Add this GitHub repo as a Trusted Publisher for that project.
-   Workflow file: `.github/workflows/release.yml`. Environment name: `pypi`.
-3. Create the `pypi` environment under Settings, Environments, and add at
-   least one maintainer as a required reviewer. Without this GitHub creates
-   the environment on first use with no protection, and any `v*` tag
-   publishes with no approval.
-4. Set the repository variable `ENABLE_PYPI` to `true`.
+1. Sign in to the PyPI account that will own the project. Under Publishing, add a
+   pending publisher: project `trajectory-ir`, owner `Coder-s-OG-s`, repository
+   `Trajectory-IR`, workflow `release.yml`, environment `pypi`. There is no empty
+   project to create first, because the first upload creates it. A pending
+   publisher does not reserve the name, so add it shortly before the release.
+2. Check that the `pypi` environment under Settings, Environments still has a
+   required reviewer. Without one, any `v*` tag publishes with no approval.
+3. Set the repository variable `ENABLE_PYPI` to `true`.
 
-The next tag then waits for that approval and uploads the wheel and sdist.
+The next tag then waits for that approval and uploads the wheel and sdist. After
+the first upload, add a second owner to the project on PyPI.
+
+The page on PyPI is [`pkg/README.md`](../pkg/README.md), not the root README. PyPI
+does not resolve relative links, and a page cannot be edited after the upload, so
+use full URLs there. `test/unit/test_pypi_readme.py` checks the links and runs the
+example.
 
 The job only uploads a final `vX.Y.Z` tag. Any other tag (for example
 `v0.4.0-rc1` or `v0.4.0rc1`) still builds and attaches to the GitHub release,
