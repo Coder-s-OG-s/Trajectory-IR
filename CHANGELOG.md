@@ -17,6 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own `trajir-<tag>.sigstore.json` bundle. Scorecard Signed-Releases counts
   provenance only under `.intoto.jsonl` (#376).
 
+### Changed
+
+- The PyPI page is `pkg/README.md`, a short page for the Python package. The
+  relative links and images in the root README do not work on PyPI (#533).
+
+### Fixed
+
+- `scripts/release_binaries.sh` accepts a relative out dir, which is how
+  `release.yml` calls it. The Windows zip step failed on that path, so the
+  `v0.4.0` release has no `trajir` binaries.
+
 ## [0.4.0] - 2026-11-27
 
 ### Added
