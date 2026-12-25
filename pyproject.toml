@@ -2,7 +2,8 @@
 name = "trajectory-ir"
 version = "0.4.0"
 description = "Portable, hash-verifiable intermediate representation for agent runs (seals, effects, .tir packages)"
-readme = "README.md"
+# The PyPI page. PyPI does not resolve the relative links in the root README.
+readme = "pkg/README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 authors = [
@@ -46,7 +47,7 @@ Homepage = "https://github.com/Coder-s-OG-s/Trajectory-IR"
 Repository = "https://github.com/Coder-s-OG-s/Trajectory-IR"
 Issues = "https://github.com/Coder-s-OG-s/Trajectory-IR/issues"
 Changelog = "https://github.com/Coder-s-OG-s/Trajectory-IR/blob/main/CHANGELOG.md"
-Release = "https://github.com/Coder-s-OG-s/Trajectory-IR/releases/tag/v0.1.0"
+Release = "https://github.com/Coder-s-OG-s/Trajectory-IR/releases"
 
 [build-system]
 requires = ["hatchling"]
