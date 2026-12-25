@@ -66,7 +66,7 @@ package = load_tir("run.tir")  # checks every node hash
 print([node["kind"] for node in package.nodes])
 ```
 
-`load_tir` raises `TirVerificationError` if a recorded step was edited after export. To also catch a step that was left out, sign the package with `sign_package`.
+`load_tir` raises `TirVerificationError` if a recorded step no longer matches its hash. Someone who rewrites the package can recompute the hashes, so to catch deliberate edits or missing steps, sign it with `sign_package` and load it with `trusted_keys=[...]`.
 
 ## What it does
 
