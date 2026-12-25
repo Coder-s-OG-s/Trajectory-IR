@@ -1,3 +1,10 @@
+# GitHub blocks pull_request_target on public repos by default. This workflow
+# runs because of the repo Actions policy "Allow pull_request_target for PR
+# labelers" (Settings > Actions > Policies), which allows only the events
+# pull_request_target, push, schedule and workflow_dispatch for this file.
+# If you add a trigger here, add its event to that policy too, or the run
+# fails with startup_failure.
+
 name: PR Conflict Labeler
 
 permissions:
