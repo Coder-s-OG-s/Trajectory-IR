@@ -1,6 +1,6 @@
 [project]
 name = "trajectory-ir"
-version = "0.4.0"
+version = "0.4.1"
 description = "Portable, hash-verifiable intermediate representation for agent runs (seals, effects, .tir packages)"
 # The PyPI page. PyPI does not resolve the relative links in the root README.
 readme = "pkg/README.md"
