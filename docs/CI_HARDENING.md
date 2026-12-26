@@ -39,6 +39,26 @@ listed in [maintainer-branch-protection.md](maintainer-branch-protection.md).
 - `Go fuzz (tir)` once the 30s run stays green
 - Scorecard / CodeQL are often schedule + main push; require only if they run on every PR and stay green
 
+## Job timeouts
+
+Every job sets `timeout-minutes`, so a hung step (a service container that
+never turns healthy, a stuck network fetch) fails in minutes instead of holding
+a runner for GitHub's 6 hour default. Each limit is at least five times the longest
+of the last eight successful runs, with a 5 minute floor:
+
+| Job | Longest recent run | Limit |
+|-----|--------------------|-------|
+| `Go` | 4m 37s | 25 min |
+| `Conformance & E2E` | 1m 23s | 15 min |
+| `Integration (Postgres)` / `Integration (MinIO)` | about 1m 10s | 15 min |
+| `Quality` | 44s | 15 min |
+| CodeQL `Analyze` | 1m 39s | 20 min |
+| Release `Build trajir binaries` | not measured (one tag run) | 30 min |
+| Label and triage jobs | seconds | 5 min |
+
+If a job starts hitting its limit, find out why before you raise it. A slower
+runner is a reason to raise it. A test that has started to hang is not.
+
 ## Contributor path (strong defaults)
 
 ```bash
