@@ -25,14 +25,14 @@ both readers check `package_format` before reading any node. It must be in
 `MAJOR.MINOR`, and MAJOR must be `0`. A newer minor such as `0.9` still loads.
 Anything else fails with `tir.ErrFormat` in Go, `TirFormatError` in Python, and
 `UNSUPPORTED_FORMAT` from `trajir verify`. Every package written by 0.1.0
-through 0.4.0 passes this check.
+through 0.4.1 passes this check.
 
-`min_runtime`, when it is present, is checked against reader version `0.4.0`
+`min_runtime`, when it is present, is checked against reader version `0.4.1`
 (spec 1.13, [#563](https://github.com/Coder-s-OG-s/Trajectory-IR/issues/563)).
 It must be `MAJOR.MINOR.PATCH`. A higher value fails with `tir.ErrRuntime`
 in Go and `TirRuntimeError` in Python. `trajir verify` reports
 `RUNTIME_TOO_OLD`. The error names both versions. Writers still store
-`0.1.0`, which is below `0.4.0`, so current packages load. A package that
+`0.1.0`, which is below `0.4.1`, so current packages load. A package that
 omits the field still loads.
 
 ### Changes that broke earlier data or code
@@ -67,7 +67,7 @@ conformance (R09 to R11). Packages signed by one SDK verify in the other.
      field.
 2. A reader rejects a major version it does not know, and a `min_runtime`
    newer than itself, with an error that names both versions. Both checks
-   are in the code. Go and Python carry runtime version `0.4.0`, the same
+   are in the code. Go and Python carry runtime version `0.4.1`, the same
    value as `pyproject.toml`, and that constant has to move when the
    package version moves. Agreeing the rest of this list is still separate.
 3. A `.tir` written by any release verifies with every later release that
