@@ -133,7 +133,7 @@ func cmdVerify(args []string, c cliIO) int {
 	var trustIDs stringList
 	fs.Var(&trustKeys, "trust-key", "hex ed25519 public key to trust; repeat for more than one")
 	fs.Var(&trustIDs, "trust-key-id", "signer key_id to trust; repeat for more than one")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsAnywhere(fs, args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 1 {
@@ -155,6 +155,10 @@ func cmdVerify(args []string, c cliIO) int {
 	}
 	noteAudit(c, path, res)
 	if *asJSON {
+		if res.Findings == nil {
+			// Print an empty list, not null, so --json consumers can iterate findings.
+			res.Findings = []audit.Finding{}
+		}
 		enc := json.NewEncoder(c.stdout)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(res)
