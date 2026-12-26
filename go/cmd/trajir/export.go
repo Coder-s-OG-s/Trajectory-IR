@@ -59,11 +59,18 @@ func cmdExport(args []string, c cliIO) int {
 	tenant := fs.String("tenant", "local", "tenant id")
 	mode := fs.String("mode", "thin", "package mode: thin or fat")
 	out := fs.String("o", "", "output .tir path (default <trajectory>.tir in the current directory)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsAnywhere(fs, args); err != nil {
+		return 2
+	}
+	const exportUsage = "usage: trajir export (--host NAME [--project DIR] | --work-dir DIR) --trajectory ID [-o out.tir]"
+	// The output path is set with -o only. A positional path used to be
+	// ignored, and the package was written to the default <trajectory>.tir.
+	if fs.NArg() > 0 {
+		fmt.Fprintf(c.stderr, "trajir export: unexpected argument %q (set the output path with -o)\n%s\n", fs.Arg(0), exportUsage)
 		return 2
 	}
 	if *traj == "" {
-		fmt.Fprintln(c.stderr, "usage: trajir export (--host NAME [--project DIR] | --work-dir DIR) --trajectory ID [-o out.tir]")
+		fmt.Fprintln(c.stderr, exportUsage)
 		return 2
 	}
 	var m tir.Mode
