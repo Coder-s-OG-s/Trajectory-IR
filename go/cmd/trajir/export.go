@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -161,15 +162,31 @@ func cmdRuns(args []string, c cliIO) int {
 	}
 	tw := tabwriter.NewWriter(c.stdout, 0, 2, 2, ' ', 0)
 	found := 0
+	failed := false
 	for _, dir := range dirs {
+		// A host directory with no nodes.sqlite yet has simply recorded
+		// nothing. Any other failure to read the log is reported, so a
+		// corrupt or unreadable log is not mistaken for an empty one.
+		path := filepath.Join(dir, "nodes.sqlite")
+		if _, err := os.Stat(path); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			fmt.Fprintf(c.stderr, "trajir runs: %s: %v\n", path, err)
+			failed = true
+			continue
+		}
 		nl, err := openRunLog(dir)
 		if err != nil {
+			fmt.Fprintf(c.stderr, "trajir runs: %s: %v\n", path, err)
+			failed = true
 			continue
 		}
 		list, err := nl.ListTrajectories()
 		_ = nl.Close()
 		if err != nil {
-			fmt.Fprintf(c.stderr, "trajir runs: %s: %v\n", dir, err)
+			fmt.Fprintf(c.stderr, "trajir runs: %s: %v\n", path, err)
+			failed = true
 			continue
 		}
 		for _, t := range list {
@@ -182,6 +199,9 @@ func cmdRuns(args []string, c cliIO) int {
 		}
 	}
 	_ = tw.Flush()
+	if failed {
+		return 1
+	}
 	if found == 0 {
 		fmt.Fprintln(c.stdout, "no runs recorded yet")
 	}
