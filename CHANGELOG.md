@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-25
+
 ### Added
 
+- `trajir record stop`, `start` and `status` pause and resume recording between
+  sessions, for the user or for one project with `--target`. A session that is
+  already running keeps the mode it started with. See `docs/AGENT_PLUGINS.md`
+  (#638).
 - `SECURITY.md` section G: how to verify a release with `gh attestation verify`
   (wheel, sdist, SBOMs, and the attached `.sigstore.json` bundle). `docs/RELEASE.md`
   lists the SBOM and provenance steps the release workflow runs (#373).
@@ -16,6 +22,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   next to each `.sigstore.json` bundle, and the `trajir` binaries now get their
   own `trajir-<tag>.sigstore.json` bundle. Scorecard Signed-Releases counts
   provenance only under `.intoto.jsonl` (#376).
+
+### Changed
+
+- The PyPI page is `pkg/README.md`, a short page for the Python package. The
+  relative links and images in the root README do not work on PyPI (#533).
+- GitHub releases are immutable from this version on. The files and the tag
+  cannot change after publishing (#656).
+- Go builds use toolchain 1.26.12 and `golang.org/x/net` v0.64.0, which fix
+  GO-2026-7049, GO-2026-7051 and GO-2026-7052 (#647).
+- The reader version is `0.4.1`, the same as the package version. Writers still
+  store `min_runtime` `0.1.0`, so `0.4.0` can read packages from this version.
+
+### Fixed
+
+- The MCP tools no longer fail when `TRAJIR_MCP_ROOT` is not set but the
+  workspace is known. The server uses `CLAUDE_PROJECT_DIR`, or the single
+  workspace folder the client reports, and still refuses to run without one.
+  The Claude Code plugin now sets the root as well (#616, #627).
+- Gemini CLI and Copilot CLI send no tool call id, so with a project and a user
+  install both on, one call was sealed and recorded twice. It is recorded once
+  now (#617).
+- The Restate dev memo rejects step arguments that are not JSON, so a later
+  pass cannot reuse a result because `str()` of another argument matched.
+  A tuple is not an array, so it is rejected too. The in-process map keeps
+  at most 10000 results and drops the least recently used (#572).
+- `scripts/release_binaries.sh` accepts a relative out dir, which is how
+  `release.yml` calls it. The Windows zip step failed on that path, so the
+  `v0.4.0` release has no `trajir` binaries.
 
 ## [0.4.0] - 2026-11-27
 
@@ -80,10 +114,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SlotConflictError` on both Python logs, including when the second row
   is only in the same batch. This covers the Go SQLite log and both
   Python logs (#534).
-- The Restate dev memo rejects step arguments that are not JSON, so a later
-  pass cannot reuse a result because `str()` of another argument matched.
-  A tuple is not an array, so it is rejected too. The in-process map keeps
-  at most 10000 results and drops the least recently used (#572).
 - `trajectory_export_tir` treats `dest` as a path relative to `work_dir`.
   The tool description says so and gives `out.tir` as the example. A dest
   that repeats `work_dir`, such as `sub/agent/out.tir` when `work_dir` is

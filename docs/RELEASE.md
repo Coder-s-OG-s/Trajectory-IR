@@ -21,10 +21,11 @@ On every push of a tag matching `v*`:
 7. Once both builds pass, the `github-release` job attaches `dist/*` and `dist-go/*`
    to a draft release and publishes it (`softprops/action-gh-release`)
 
-All files go up in that one job because an immutable release locks its assets and
-its tag when it is published. **Do not create or publish the release by hand before
-the workflow finishes**, or it locks without the files. The title and notes can still
-be edited afterwards. If a published release is wrong, ship a new patch version.
+All files go up in that one job because release immutability is on for this
+repository. A release locks its assets and its tag when it is published. **Do not
+create or publish the release by hand before the workflow finishes**, or it locks
+without the files. The title and notes can still be edited afterwards. If a published
+release is wrong, ship a new patch version.
 
 If `github-release` fails partway, it can leave a draft with some of the files.
 **Re-run the failed job; do not publish that draft by hand.** The re-run reuses the
@@ -72,9 +73,9 @@ object exists for the tag (the action creates it) and that
 
 | Surface | Where | Notes |
 |---------|--------|--------|
-| Python package | `pyproject.toml` → `project.version` | Current line: `0.4.0`. Tag `v0.4.0` from the commit that contains this line |
-| Git tag | `v0.2.0` Phase 1B; `v0.2.1` Phase 1C harden; `v0.2.2`; `v0.3.0`; **`v0.4.0`** next | Prefer `v` prefix. Do not move a tag that was already pushed. `v0.3.0` stays on `819fdf66` |
-| Go module | `go/go.mod` | Tag `go/v0.4.0` on the same commit as `v0.4.0`. `go/v0.3.0` stays where it was |
+| Python package | `pyproject.toml` → `project.version` | Current line: `0.4.1`, tagged as `v0.4.1`. Bump it before the next tag |
+| Git tag | `v0.2.0` Phase 1B; `v0.2.1` Phase 1C harden; `v0.2.2`; `v0.3.0`; `v0.4.0`; **`v0.4.1`** current | Prefer `v` prefix. Do not move a tag that was already pushed. `v0.4.1` is on `139df9c5` |
+| Go module | `go/go.mod` | `go/v0.4.1` is on the same commit as `v0.4.1`. Tag both for every release |
 
 ### Choosing 0.1.0 vs 0.1.1
 
@@ -116,17 +117,12 @@ git tag -a v0.1.0 -m "Trajectory IR v0.1.0 — Phase 1A library surface (R01–R
 git push origin v0.1.0
 ```
 
-## Publish to PyPI (optional but tracked)
+## Publish to PyPI
 
-PyPI is **not** required for the git tag to be a valid release. When you are ready
-to make `pip install trajectory-ir` work for outsiders:
-
-### One time setup
-
-1. Create or use a PyPI project named consistently with `pyproject.toml` (`trajectory-ir`).
-2. Prefer **Trusted Publishing** (GitHub Actions OIDC) or a PyPI API token stored
-   only in the package owner’s secret store. Never commit tokens.
-3. Confirm the package name is still available (or you own it).
+[`trajectory-ir`](https://pypi.org/project/trajectory-ir/) is on PyPI from `0.4.1`.
+Earlier versions were never uploaded. `release.yml` does the upload with **Trusted
+Publishing** (below). Never commit PyPI tokens. PyPI is **not** required for the git
+tag to be a valid release.
 
 ### Build and upload (manual)
 
@@ -150,45 +146,52 @@ twine check dist/*
 ```bash
 python -m venv .venv-smoke
 # activate venv
-pip install trajectory-ir==0.1.0
+pip install trajectory-ir==X.Y.Z
 python -c "import trajectory_ir; print('ok')"
 # Optional: clone still needed for conformance suite paths; at minimum import works.
 ```
 
 ### Trusted Publishing
 
-`.github/workflows/release.yml` can upload the wheel and sdist on a `v*` tag.
+`.github/workflows/release.yml` uploads the wheel and sdist on a `v*` tag.
 The publish job runs after `github-release` succeeds, and only when the repository
-variable `ENABLE_PYPI` is `true`.
+variable `ENABLE_PYPI` is `true`. It has been on since `v0.4.1`.
 It uses GitHub's OIDC token. It does not read a PyPI password from the repo.
 
-Before you set that variable:
+The job then waits for approval. Check the files on the GitHub release first, then
+open the run and use **Review deployments** to approve `pypi`.
 
-1. Create the PyPI project `trajectory-ir` if the name is still free.
-2. Add this GitHub repo as a Trusted Publisher for that project.
-   Workflow file: `.github/workflows/release.yml`. Environment name: `pypi`.
-3. Create the `pypi` environment under Settings, Environments, and add at
-   least one maintainer as a required reviewer. Without this GitHub creates
-   the environment on first use with no protection, and any `v*` tag
-   publishes with no approval.
-4. Set the repository variable `ENABLE_PYPI` to `true`.
+The upload depends on these settings:
 
-The next tag then waits for that approval and uploads the wheel and sdist.
+1. The publisher on PyPI, under the project's Publishing page: owner
+   `Coder-s-OG-s`, repository `Trajectory-IR`, workflow `release.yml`, environment
+   `pypi`. If the workflow file or the environment is renamed, the upload fails
+   until the publisher is changed to match.
+2. The `pypi` environment under Settings, Environments. Keep a required reviewer
+   on it. Without one, any `v*` tag publishes with no approval.
+3. The repository variable `ENABLE_PYPI`. Any value other than `true` skips the
+   upload.
+
+Keep at least two owners on the PyPI project, so one lost account does not block a
+release.
+
+The page on PyPI is [`pkg/README.md`](../pkg/README.md), not the root README. PyPI
+does not resolve relative links, and a page cannot be edited after the upload, so
+use full URLs there. `test/unit/test_pypi_readme.py` checks the links and runs the
+example.
 
 The job only uploads a final `vX.Y.Z` tag. Any other tag (for example
 `v0.4.0-rc1` or `v0.4.0rc1`) still builds and attaches to the GitHub release,
 but the upload step is skipped. The job fails, and uploads nothing, if the tag
 does not match the version in `pyproject.toml`. A PyPI version cannot be
-uploaded twice, so bump the version before tagging. Until that upload exists,
-QUICKSTART and the README keep the clone install. `pip install trajectory-ir`
-still returns 404.
+uploaded twice, so bump the version before tagging.
 
 ## After the release
 
 1. Confirm the GitHub Release page renders.
 2. If something critical was missed, ship `0.1.1` rather than moving the tag.
-3. When PyPI is live, update QUICKSTART install section to show `pip install trajectory-ir`
-   as the primary path and keep the git clone path for contributors.
+3. Install the new version from PyPI in a clean environment
+   ([Smoke after upload](#smoke-after-upload)).
 4. Open or continue issues under a clean Unreleased CHANGELOG section.
 
 ## Checklist
