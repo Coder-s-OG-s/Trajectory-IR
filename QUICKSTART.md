@@ -33,6 +33,17 @@ Epic for Go primary work: [#113](https://github.com/Coder-s-OG-s/Trajectory-IR/i
 ## 1. Install Python reference port (optional)
 
 ```bash
+python -m venv .venv
+# Windows: .\.venv\Scripts\activate
+# Unix:    source .venv/bin/activate
+pip install trajectory-ir
+```
+
+[`trajectory-ir`](https://pypi.org/project/trajectory-ir/) is on PyPI from `0.4.1`. This install is enough for the client, package, and projector code in sections 2 to 4.
+
+To run the tests and examples in this repository, or to change the code, install from a clone instead:
+
+```bash
 git clone https://github.com/Coder-s-OG-s/Trajectory-IR.git
 cd Trajectory-IR
 python -m venv .venv
@@ -41,8 +52,6 @@ python -m venv .venv
 pip install -U pip
 pip install -e ".[dev]"
 ```
-
-PyPI publish of ``trajectory-ir`` is a maintainer step after the git tag (see ``docs/RELEASE.md``). Until the wheel is on PyPI, **editable install from git** is the supported Python path.
 
 ---
 
