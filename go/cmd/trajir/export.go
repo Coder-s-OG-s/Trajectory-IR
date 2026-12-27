@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"flag"
 	"fmt"
 	"os"
@@ -59,10 +60,14 @@ func cmdExport(args []string, c cliIO) int {
 	tenant := fs.String("tenant", "local", "tenant id")
 	mode := fs.String("mode", "thin", "package mode: thin or fat")
 	out := fs.String("o", "", "output .tir path (default <trajectory>.tir in the current directory)")
+	signKey := fs.String("sign-key", "", "sign the package with the hex Ed25519 private key in this file (from trajir keygen)")
+	keyID := fs.String("key-id", "", "expected key id of --sign-key; fails if it does not match")
+	signerID := fs.String("signer-id", "", "optional signer identity written to SIGNATURE signer.id")
+	redacted := fs.Bool("redacted", false, "strip thoughts and secret-like fields before writing the package")
 	if err := parseFlagsAnywhere(fs, args); err != nil {
 		return 2
 	}
-	const exportUsage = "usage: trajir export (--host NAME [--project DIR] | --work-dir DIR) --trajectory ID [-o out.tir]"
+	const exportUsage = "usage: trajir export (--host NAME [--project DIR] | --work-dir DIR) --trajectory ID [-o out.tir] [--sign-key FILE [--key-id ID] [--signer-id ID]] [--redacted]"
 	// The output path is set with -o only. A positional path used to be
 	// ignored, and the package was written to the default <trajectory>.tir.
 	if fs.NArg() > 0 {
@@ -72,6 +77,25 @@ func cmdExport(args []string, c cliIO) int {
 	if *traj == "" {
 		fmt.Fprintln(c.stderr, exportUsage)
 		return 2
+	}
+	if *signKey == "" && (*keyID != "" || *signerID != "") {
+		fmt.Fprintf(c.stderr, "trajir export: --key-id and --signer-id need --sign-key\n%s\n", exportUsage)
+		return 2
+	}
+	// Load the signing key before touching the run log, so a bad key fails
+	// without writing a package.
+	var signPriv ed25519.PrivateKey
+	if *signKey != "" {
+		var err error
+		signPriv, err = readPrivateKeyFile(*signKey)
+		if err != nil {
+			fmt.Fprintf(c.stderr, "trajir export: %v\n", err)
+			return 1
+		}
+		if err := checkKeyID(*keyID, signPriv.Public().(ed25519.PublicKey)); err != nil {
+			fmt.Fprintf(c.stderr, "trajir export: %v\n", err)
+			return 2
+		}
 	}
 	var m tir.Mode
 	switch strings.ToLower(*mode) {
@@ -107,6 +131,11 @@ func cmdExport(args []string, c cliIO) int {
 	path, err := tir.Export(nl, *traj, dest, tir.ExportOptions{
 		Mode:     m,
 		TenantID: tenant,
+		SignKey:  signPriv,
+		SignerMeta: tir.SignerMeta{
+			ID: *signerID,
+		},
+		Redacted: *redacted,
 		OnExported: func(n tir.ExportNotice) {
 			redacted, okN := n.Redacted, n.OK
 			emit.NotePackage(sink, emit.PackageFact{
