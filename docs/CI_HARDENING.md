@@ -163,7 +163,7 @@ What still holds these checks back:
 | Pinned-Dependencies | Actions, CLI tools, pip, and project deps are pinned (#197). `scorecard --local=.` (v5.7.0) on `main` at `86f0a22` reports 10: "all dependencies are pinned". |
 | Code-Review | Score 6 (7 of 11 approved changesets). Needs a higher share of approved reviews on recent changesets. |
 | CII-Best-Practices | Passing badge. Silver and Gold are the next levels. |
-| Branch-Protection | Admins are exempt, approving reviews are not required, code owner review is not required, last-push approval is off. |
+| Branch-Protection | Score 8. `main` requires one approval and approval of the newest push. Admins are exempt, a second approval is not required, and code owner review is not required. |
 | Contributors | One organization: elitefolks. |
 | Signed-Releases | `v0.4.0` carries a Sigstore bundle and SLSA provenance (#373). `v0.2.1`, `v0.2.2`, and `v0.3.0` have neither, and a workflow edit does not change published releases. |
 | Packaging | Not scored. `release.yml` uploads a GitHub Release. Scorecard looks for a registry publish: PyPI, npm, GoReleaser, `docker push`, or `cargo publish` (#378). |
