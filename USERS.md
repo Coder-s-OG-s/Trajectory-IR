@@ -52,7 +52,7 @@ Go production crash recovery is Temporal, and it stays outside this library. A l
 
 ## Install the Python library
 
-Python is the reference port. Until a wheel is published, install from this checkout. Publishing to PyPI is a maintainer step after a tag. See [docs/RELEASE.md](docs/RELEASE.md).
+Python is the reference port. To use it in your own project, run `pip install trajectory-ir`. It is on [PyPI](https://pypi.org/project/trajectory-ir/) from `0.4.1`. The tests, hook scripts, and examples on this page run from this checkout, so install from it to follow along.
 
 From the repository root, the directory that contains `pyproject.toml`. If you are still inside `go/`, run `cd ..` first.
 
@@ -76,7 +76,7 @@ python -m pip install -U pip
 python -m pip install -e ".[dev]"
 ```
 
-`.[dev]` includes DBOS. A base install, without that extra, covers the client, the node log, projection, and `.tir` export. `pip install "trajectory-ir[dbos]"` is the same DBOS extra once a wheel exists. `open_trajectory` starts DBOS when that extra is installed. Pass `durable=False` to skip it, or `durable=True` to fail if the extra is missing. The Claude hook does not start DBOS.
+`.[dev]` includes DBOS. A base install, without that extra, covers the client, the node log, projection, and `.tir` export. `pip install "trajectory-ir[dbos]"` is the same DBOS extra from PyPI. `open_trajectory` starts DBOS when that extra is installed. Pass `durable=False` to skip it, or `durable=True` to fail if the extra is missing. The Claude hook does not start DBOS.
 
 Check the conformance tests if you want a green Python tree before you wire a host:
 
