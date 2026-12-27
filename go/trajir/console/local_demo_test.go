@@ -67,14 +67,15 @@ func testPython(t *testing.T) string {
 	return ""
 }
 
-func TestRunLangGraphDemoStopsAndSendsToken(t *testing.T) {
+// runLangGraphDemo posts to the demo route with script as demo_stub.py.
+func runLangGraphDemo(t *testing.T, timeout time.Duration, script string) *httptest.ResponseRecorder {
+	t.Helper()
 	root := t.TempDir()
 	demoDir := filepath.Join(root, "integrations", "langgraph")
 	if err := os.MkdirAll(demoDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := []byte("import os, sys, time\nsys.stdout.write(os.environ.get('TRAJIR_CONSOLE_TOKEN', '') + '\\n')\nsys.stdout.flush()\ntime.sleep(30)\n")
-	if err := os.WriteFile(filepath.Join(demoDir, "demo_stub.py"), script, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(demoDir, "demo_stub.py"), []byte(script), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	st, err := OpenStore(t.TempDir())
@@ -82,7 +83,7 @@ func TestRunLangGraphDemoStopsAndSendsToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := NewServer(st, "demo-token")
-	srv.DemoTimeout = 3 * time.Second
+	srv.DemoTimeout = timeout
 	t.Setenv("TRAJIR_EVIDENCE_ROOT", root)
 	t.Setenv("TRAJIR_PYTHON", testPython(t))
 	req := httptest.NewRequest(http.MethodPost, "/v1/local/run-langgraph-demo", nil)
@@ -90,17 +91,42 @@ func TestRunLangGraphDemoStopsAndSendsToken(t *testing.T) {
 	req.Host = "127.0.0.1:8787"
 	req.Header.Set("Authorization", "Bearer demo-token")
 	rec := httptest.NewRecorder()
-	start := time.Now()
 	srv.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+// The script exits on its own, so the timeout only bounds a hang. Python can
+// take several seconds to start on a cold Windows runner.
+func TestRunLangGraphDemoSendsToken(t *testing.T) {
+	for _, tc := range []struct {
+		name, exit string
+		status     int
+	}{
+		{"demo succeeds", "0", http.StatusOK},
+		{"demo fails", "1", http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := "import os, sys\nprint(os.environ.get('TRAJIR_CONSOLE_TOKEN', ''))\nsys.exit(" + tc.exit + ")\n"
+			rec := runLangGraphDemo(t, time.Minute, script)
+			body := rec.Body.String()
+			if rec.Code != tc.status {
+				t.Fatalf("status %d body %s", rec.Code, body)
+			}
+			if !strings.Contains(body, "demo-token") {
+				t.Fatalf("token was not passed to the demo: %s", body)
+			}
+		})
+	}
+}
+
+func TestRunLangGraphDemoStopsOnTimeout(t *testing.T) {
+	start := time.Now()
+	rec := runLangGraphDemo(t, 3*time.Second, "import time\ntime.sleep(30)\n")
 	if time.Since(start) > 12*time.Second {
 		t.Fatal("demo was not stopped")
 	}
-	body := rec.Body.String()
 	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status %d body %s", rec.Code, body)
-	}
-	if !strings.Contains(body, "demo-token") {
-		t.Fatalf("token was not passed to the demo: %s", body)
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
 	}
 }
 
