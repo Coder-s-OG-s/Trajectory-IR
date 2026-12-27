@@ -64,7 +64,7 @@ Update this table monthly.
 | Landscape listing | **No** | After acceptance typically |
 | LFX Insights listing | **No** | The form asks; "No" is a normal answer before acceptance |
 | Website | **Not live** | GitHub Pages is off (#525). The form accepts the repo URL instead |
-| PyPI package | **No** | `pip install trajectory-ir` does not work yet (#533) |
+| PyPI package | **Ready** | [`trajectory-ir`](https://pypi.org/project/trajectory-ir/), first uploaded as `0.4.1` on 2026-12-26 (#533) |
 | TAG engagement / GTR Day 0 | **Not started** | Optional on the form, but the TOC reads it (§4.4) |
 | CNCF project integrations | **Weak** | Only optional OpenTelemetry span correlation in the Python integrations. Temporal, DBOS and Restate are not CNCF projects (§4.3, §7) |
 | Repo age 6+ months | **Not yet** | Created 2026-07-26; eligible from 2027-01-26 (about 9 weeks after this check) |

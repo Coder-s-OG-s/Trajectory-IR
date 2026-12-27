@@ -137,7 +137,11 @@ Atheris is not in CI.
 2. ~~**Require** gitleaks + actionlint on `main`~~ — done (#168)
 3. ~~**SLSA provenance** / cosign sign release artifacts~~ — done (#373): `release.yml` signs build provenance with Sigstore through GitHub OIDC (`actions/attest-build-provenance`, no cosign key) and attaches `trajectory_ir-<tag>.sigstore.json`. Consumer steps: [SECURITY.md §3G](../SECURITY.md#g-verifying-release-artifacts)
 4. **Fork PR approval** settings: require approval for first-time contributors (org setting)
-5. **zizmor fail-closed** after reviewing residual findings
+5. **zizmor fail-closed** after reviewing residual findings. Every `actions/checkout` step sets
+   `persist-credentials: false`, so the job token is not left in `.git/config` for later steps
+   or uploaded artifacts to read (zizmor `artipacked`). The release build runs `setup-go` with
+   `cache: false` (zizmor `cache-poisoning`). What remains is the three `pull_request_target`
+   / `workflow_run` labeler workflows (`dangerous-triggers`)
 6. ~~**Pin workflow CLI installs**~~ — done in PR #400: hashed ci-requirements + tarball checksums (follow-ups in #197)
 7. **`docker-compose.live.yml`**: swap dead `quay.io/minio/minio` for `adobe/s3mock` (same
    root cause as the CI job above; local dev live-integration stack is currently broken)

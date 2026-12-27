@@ -36,6 +36,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Python
@@ -70,6 +71,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -121,6 +124,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -177,6 +182,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -206,6 +213,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -254,8 +263,8 @@ jobs:
 
       - name: Go race detector (core packages)
         working-directory: go
-        # Race on IR packages only; temporal integration stays optional.
-        run: go test -race ./trajir/client/... ./trajir/log/... ./trajir/resume/... ./trajir/cas/... ./trajir/nodes/... ./trajir/tir/... -count=1
+        # Race on core IR and host/runtime packages; temporal integration stays optional.
+        run: go test -race ./trajir/client/... ./trajir/log/... ./trajir/resume/... ./trajir/cas/... ./trajir/nodes/... ./trajir/tir/... ./trajir/hosthook/... ./trajir/console/... ./trajir/mcp/... ./trajir/hostinstall/... -count=1
 
       - name: Upload Go coverage profile
         if: always()
@@ -278,6 +287,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -297,6 +308,26 @@ jobs:
           path: go/trajir/tir/testdata/fuzz/
           if-no-files-found: ignore
 
+  go-windows:
+    name: Go (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.26.12"
+          cache-dependency-path: go/go.sum
+
+      - name: Go unit tests (OS-sensitive packages & CLI)
+        working-directory: go
+        run: go test ./trajir/hosthook/... ./trajir/console/... ./trajir/mcp/... ./trajir/hostinstall/... ./cmd/trajir/... -count=1
+
   # ---- Deep gate: required, allowed to run slower ----
   conformance:
     name: Conformance & E2E (Python ${{ matrix.python-version }})
@@ -309,6 +340,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -361,6 +394,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -405,6 +440,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Start S3 mock (adobe/s3mock)
         env:
