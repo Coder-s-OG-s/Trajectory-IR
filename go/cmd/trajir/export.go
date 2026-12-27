@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -136,6 +137,12 @@ func openRunLog(dir string) (*nodelog.NodeLog, error) {
 	return nodelog.Open(path)
 }
 
+// isMissingRunLog reports that dir holds no run log: nodes.sqlite does not
+// exist, or dir itself is a stray file such as .DS_Store (ENOTDIR).
+func isMissingRunLog(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
 func cmdRuns(args []string, c cliIO) int {
 	fs := flag.NewFlagSet("runs", flag.ContinueOnError)
 	fs.SetOutput(c.stderr)
@@ -169,7 +176,7 @@ func cmdRuns(args []string, c cliIO) int {
 		// corrupt or unreadable log is not mistaken for an empty one.
 		path := filepath.Join(dir, "nodes.sqlite")
 		if _, err := os.Stat(path); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+			if isMissingRunLog(err) {
 				continue
 			}
 			fmt.Fprintf(c.stderr, "trajir runs: %s: %v\n", path, err)

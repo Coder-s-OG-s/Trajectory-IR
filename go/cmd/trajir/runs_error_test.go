@@ -119,3 +119,32 @@ func TestRunsValidLogStillLists(t *testing.T) {
 		t.Fatalf("exit %d stdout %q stderr %q", code, out, errOut)
 	}
 }
+
+// A stray regular file in .trajir/runs/, such as .DS_Store, makes the stat of
+// <file>/nodes.sqlite fail with ENOTDIR. That is "no log here", not an error.
+func TestRunsStrayFileInRunsDirIsSkipped(t *testing.T) {
+	h := newHarness(t)
+	runs := filepath.Join(h.project, ".trajir", "runs")
+	if err := os.MkdirAll(runs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runs, ".DS_Store"), []byte("stray"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"runs", "--project", h.project},
+		{"runs", "--project", h.project, "--host", ".DS_Store"},
+		{"runs", "--work-dir", filepath.Join(runs, ".DS_Store")},
+	} {
+		code, out, errOut := h.run("", args...)
+		if code != 0 || !strings.Contains(out, "no runs recorded yet") || errOut != "" {
+			t.Fatalf("%v: exit %d stdout %q stderr %q", args, code, out, errOut)
+		}
+	}
+
+	recordClaudeStep(h)
+	code, out, errOut := h.run("", "runs", "--project", h.project)
+	if code != 0 || !strings.Contains(out, "claude-abc123") || strings.Contains(out, "no runs recorded yet") || errOut != "" {
+		t.Fatalf("with valid run: exit %d stdout %q stderr %q", code, out, errOut)
+	}
+}
