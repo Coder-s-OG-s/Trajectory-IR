@@ -145,6 +145,14 @@ The complete program, Temporal notes, and the kill-mid-deploy demo are in **[go/
 <br>
 
 ```bash
+pip install trajectory-ir
+```
+
+This covers the client, node log, projection, and `.tir` export. `pip install "trajectory-ir[dbos]"` adds the DBOS backend that the default `make_run_step` hooks use.
+
+To run the conformance tests or change the code, install from the clone. `.[dev]` includes DBOS.
+
+```bash
 cd Trajectory-IR
 python -m venv .venv
 # Windows: .\.venv\Scripts\activate
@@ -153,8 +161,6 @@ pip install -U pip
 pip install -e ".[dev]"
 pytest conformance/ -q
 ```
-
-`.[dev]` includes DBOS. Outside the repo, a base install covers the client, node log, projection, and `.tir` export. `pip install "trajectory-ir[dbos]"` adds the DBOS backend that the default `make_run_step` hooks use.
 
 More in **[QUICKSTART.md](QUICKSTART.md)** and the [kill-mid-deploy demo](examples/kill_mid_deploy/).
 
