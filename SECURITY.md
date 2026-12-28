@@ -11,12 +11,12 @@ sync when this policy changes.
 
 ## 1. Supported Versions
 
-Trajectory IR ships **0.3.x** (Go primary, Python reference). Older 0.2.x
-and 0.1.x tags remain available but are not the active development line.
+Trajectory IR ships **0.4.x** (Go primary, Python reference). Older releases
+remain available; see the support table below for their security support status.
 
 | Version | Supported          | Notes |
 | ------- | ------------------ | ----- |
-| v0.3.x  | :white_check_mark: | Current (Go primary, Python reference) |
+| v0.4.x  | :white_check_mark: | Current (Go primary, Python reference) |
 | v0.2.x  | :warning:          | Security fixes only if maintainers agree; prefer upgrade |
 | v0.1.x  | :warning:          | Security fixes only if maintainers agree; prefer upgrade |
 | < v0.1  | :x:                | Historical prototypes |
@@ -113,6 +113,14 @@ signing and have no attestation. Releases after `v0.4.0` also carry the
 
 As defined in our [Contributing Guidelines](CONTRIBUTING.md):
 1. **AI Generation Liability**: If you use AI coding assistants (Antigravity IDE, Claude Code, Everything Claude Code [ECC]) to draft PRs, **you, the human contributor, are 100% accountable** for any security flaws they introduce. AI agents have zero built-in trust regarding security boundaries. See [AI_POLICY.md](AI_POLICY.md) for the full policy, rules, and enforcement (progressive warnings, permanent ban).
-2. **Mandatory Security Reviews (Procedural Governance Gate)**: Any pull request that modifies files in `pkg/effects/` (tool safety mapping) or `pkg/resume/` (block-and-gate semantics) is automatically flagged for maximum scrutiny. As a required procedural development policy, such pull requests demand peer review verification from the **Security-Review Agent** and explicit manual sign-off from a human core maintainer prior to merge.
+
+**2. Mandatory Security Reviews (Procedural Governance Gate):** Any pull request that modifies files in the following directories is automatically flagged for maximum scrutiny:
+
+- `pkg/trajectory_ir/effects/` (tool safety mapping)
+- `pkg/trajectory_ir/resume/` (block-and-gate semantics)
+- `go/trajir/effects/` (tool safety mapping)
+- `go/trajir/resume/` (block-and-gate semantics)
+
+Such pull requests require verification by the **Security-Review Agent** and explicit manual sign-off from a human core maintainer prior to merge.
 
 Thank you for helping keep Trajectory IR safe and verifiable!
