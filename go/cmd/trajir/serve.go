@@ -22,6 +22,10 @@ func cmdConsole(args []string, c cliIO) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(c.stderr, "trajir console: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
 	if err := os.MkdirAll(*data, 0o755); err != nil {
 		fmt.Fprintf(c.stderr, "trajir console: %v\n", err)
 		return 1
