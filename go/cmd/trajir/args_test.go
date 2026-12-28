@@ -222,3 +222,29 @@ func TestParseFlagsAnywhere(t *testing.T) {
 		t.Error("bad flag syntax was accepted")
 	}
 }
+
+func TestRunsInstallConsoleRejectExtraArguments(t *testing.T) {
+	h := newHarness(t)
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+
+	cases := [][]string{
+		{"runs", "claude", "--project", h.project},
+		{"install", "claude", "myproj", "--dry-run"},
+		{"console", "junk", "--addr", "127.0.0.1:0"},
+	}
+	for _, args := range cases {
+		code, out, errOut := h.run("", args...)
+		if code != 2 || !strings.Contains(errOut, "unexpected argument") {
+			t.Errorf("%v: exit %d stdout %q stderr %q", args, code, out, errOut)
+		}
+	}
+
+	written, err := os.ReadDir(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(written) != 0 {
+		t.Errorf("rejected commands wrote %d entries in the working directory", len(written))
+	}
+}

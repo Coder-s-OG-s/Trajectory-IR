@@ -157,6 +157,10 @@ func cmdRuns(args []string, c cliIO) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(c.stderr, "trajir runs: unexpected argument %q (did you mean --host?)\n", fs.Arg(0))
+		return 2
+	}
 	var dirs []string
 	if *wd.workDir != "" || *wd.host != "" {
 		dir, err := wd.resolve()
