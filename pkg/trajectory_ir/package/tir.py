@@ -634,7 +634,7 @@ def _load_tir_impl(
 
         nodes_raw = _read_zip_member(zf, "nodes.ndjson", budget=budget).decode("utf-8")
         nodes: list[dict[str, Any]] = []
-        for line in nodes_raw.splitlines():
+        for line in nodes_raw.split('\n'):
             line = line.strip()
             if not line:
                 continue
