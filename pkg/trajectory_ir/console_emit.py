@@ -28,6 +28,7 @@ PACKAGES_DIR = "packages"
 MAX_STAGE_BYTES = 64 * 1024 * 1024
 OBSERVATION_BUDGET = 50000
 _HTTP_COOLDOWN_SECONDS = 30
+_MAX_HTTP_BODY_BYTES = 1 << 20
 _TIR_MAGIC = bytes.fromhex("504b0304")  # zip local file header
 _TIR_NAME = re.compile(r"^[A-Za-z0-9._-]{1,180}\.tir$", re.IGNORECASE)
 
@@ -92,9 +93,15 @@ class HTTPSink:
             if probe:
                 self._probing = True
 
-        failed = responded = False
+        transport_err: Exception | None = None
+        responded = False
         try:
             data = json.dumps(event, sort_keys=True).encode("utf-8")
+            if len(data) > _MAX_HTTP_BODY_BYTES:
+                raise ValueError(
+                    "console http sink: body too large "
+                    f"({len(data)} > {_MAX_HTTP_BODY_BYTES} bytes)"
+                )
             req = urllib.request.Request(self.url, data=data, method="POST")
             req.add_header("Content-Type", "application/json")
             if self.token:
@@ -109,13 +116,13 @@ class HTTPSink:
                 responded = True
                 exc.close()
                 raise RuntimeError(f"console http sink: status {exc.code}") from exc
-            except (http.client.HTTPException, OSError):
-                failed = True
+            except (http.client.HTTPException, OSError) as exc:
+                transport_err = exc
         finally:
-            if failed or probe:
+            if transport_err is not None or probe:
                 transition = None
                 with self._lock:
-                    if failed and (probe or self._retry_at is None):
+                    if transport_err is not None and (probe or self._retry_at is None):
                         if self._retry_at is None:
                             transition = "paused"
                         self._retry_at = monotonic() + _HTTP_COOLDOWN_SECONDS
@@ -125,7 +132,11 @@ class HTTPSink:
                     if probe:
                         self._probing = False
                 if transition == "paused":
-                    log.warning("console http sink paused for %s seconds", _HTTP_COOLDOWN_SECONDS)
+                    log.warning(
+                        "console http sink paused for %s seconds: %s",
+                        _HTTP_COOLDOWN_SECONDS,
+                        transport_err,
+                    )
                 elif transition == "resumed":
                     log.warning("console http sink resumed")
 

@@ -163,14 +163,15 @@ func (h *HTTPSink) Emit(e Event) error {
 	}
 	state.mu.Unlock()
 
-	failed, responded := false, false
+	var transportErr error
+	responded := false
 	defer func() {
-		if !failed && !probe {
+		if transportErr == nil && !probe {
 			return
 		}
 		transition := ""
 		state.mu.Lock()
-		if failed && (probe || state.retryAt.IsZero()) {
+		if transportErr != nil && (probe || state.retryAt.IsZero()) {
 			if state.retryAt.IsZero() {
 				transition = "paused"
 			}
@@ -185,7 +186,7 @@ func (h *HTTPSink) Emit(e Event) error {
 		state.mu.Unlock()
 		switch transition {
 		case "paused":
-			log.Printf("console http sink paused for %s", httpCooldown)
+			log.Printf("console http sink paused for %s: %v", httpCooldown, transportErr)
 		case "resumed":
 			log.Print("console http sink resumed")
 		}
@@ -217,7 +218,7 @@ func (h *HTTPSink) Emit(e Event) error {
 			responded = true
 			return err
 		}
-		failed = true
+		transportErr = err
 		return nil
 	}
 	responded = true

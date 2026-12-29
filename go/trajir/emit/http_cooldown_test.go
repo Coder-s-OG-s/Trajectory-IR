@@ -52,6 +52,7 @@ func TestHTTPSinkCooldown(t *testing.T) {
 	calls := 0
 	sink := &HTTPSink{
 		BaseURL: "http://console.invalid",
+		Token:   "secret-token",
 		Client: &http.Client{Transport: cooldownTransport(func(*http.Request) (*http.Response, error) {
 			calls++
 			if calls <= 2 {
@@ -61,7 +62,7 @@ func TestHTTPSinkCooldown(t *testing.T) {
 		})},
 	}
 	for i := 0; i < 10; i++ {
-		SafeEmit(sink, Event{})
+		SafeEmit(sink, Event{Payload: map[string]any{"marker": "body-not-logged"}})
 	}
 	if calls != 1 {
 		t.Fatalf("offline console received %d requests, want 1", calls)
@@ -78,6 +79,12 @@ func TestHTTPSinkCooldown(t *testing.T) {
 	}
 	if count := strings.Count(logs.String(), "paused"); count != 1 {
 		t.Fatalf("expected one pause warning, got logs: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), io.ErrUnexpectedEOF.Error()) {
+		t.Fatalf("expected pause warning to include transport error %q, got logs: %s", io.ErrUnexpectedEOF.Error(), logs.String())
+	}
+	if strings.Contains(logs.String(), "secret-token") || strings.Contains(logs.String(), "body-not-logged") {
+		t.Fatalf("pause warning must not log token or event body, got logs: %s", logs.String())
 	}
 
 	expireCooldown(sink)

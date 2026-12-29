@@ -322,7 +322,7 @@ def test_http_sink_cooldown(monkeypatch, caplog, error):
     sink = HTTPSink("http://console.invalid", "token")
 
     for _ in range(10):
-        emit(sink, {"kind": "node.appended"})
+        emit(sink, {"kind": "node.appended", "payload": {"marker": "event-body-secret"}})
     assert send.call_count == 1
     now += 29.9
     emit(sink, {"kind": "node.appended"})
@@ -333,7 +333,12 @@ def test_http_sink_cooldown(monkeypatch, caplog, error):
     emit(sink, {"kind": "node.appended"})
     emit(sink, {"kind": "node.appended"})
     assert send.call_count == 2
-    assert sum("paused" in rec.message for rec in caplog.records) == 1
+    paused_records = [rec for rec in caplog.records if "paused" in rec.message]
+    assert len(paused_records) == 1
+    assert str(error) in paused_records[0].message
+    assert paused_records[0].exc_info is None
+    assert "token" not in caplog.text
+    assert "event-body-secret" not in caplog.text
 
     now = 160.0
     emit(sink, {"kind": "node.appended"})
@@ -433,6 +438,62 @@ def test_http_sink_only_one_recovery_probe(monkeypatch):
             second.join(5)
     emit(sink, {})
     assert send.call_count == 3
+
+
+def test_http_sink_bad_url_logs_cause_once(caplog):
+    sink = HTTPSink("localhost:8787")
+    emit(sink, {})
+    emit(sink, {})
+    paused = [rec for rec in caplog.records if "paused" in rec.message]
+    assert len(paused) == 1
+    assert "unknown url type: localhost" in paused[0].message
+
+
+def _sized_body(nbytes: int) -> dict[str, str]:
+    overhead = len(json.dumps({"x": ""}, sort_keys=True).encode("utf-8"))
+    return {"x": "a" * (nbytes - overhead)}
+
+
+def test_http_sink_rejects_oversized_body(monkeypatch):
+    limit = 1 << 20
+    response = MagicMock()
+    response.__enter__.return_value.status = 201
+    send = MagicMock(return_value=response)
+    monkeypatch.setattr("trajectory_ir.console_emit.urllib.request.urlopen", send)
+    sink = HTTPSink("http://console.invalid")
+
+    with pytest.raises(ValueError, match=str(limit)):
+        sink.emit(_sized_body(limit + 1))
+    emit(sink, _sized_body(limit + 1))
+    assert send.call_count == 0
+
+    sink.emit(_sized_body(limit))
+    assert send.call_count == 1
+    assert len(send.call_args.args[0].data) == limit
+
+    sink.emit({})
+    assert send.call_count == 2
+
+
+def test_http_sink_oversized_probe_does_not_block_recovery(monkeypatch, caplog):
+    now = 100.0
+    monkeypatch.setattr("trajectory_ir.console_emit.monotonic", lambda: now)
+    response = MagicMock()
+    response.__enter__.return_value.status = 201
+    send = MagicMock(side_effect=[TimeoutError("offline"), response])
+    monkeypatch.setattr("trajectory_ir.console_emit.urllib.request.urlopen", send)
+    sink = HTTPSink("http://console.invalid")
+
+    emit(sink, {})
+    now += 30.0
+    with pytest.raises(ValueError):
+        sink.emit(_sized_body((1 << 20) + 1))
+    assert send.call_count == 1
+    assert "resumed" not in caplog.text
+
+    sink.emit({})
+    assert send.call_count == 2
+    assert sum("resumed" in rec.message for rec in caplog.records) == 1
 
 
 def test_http_sink_unresponsive_server_fast():
