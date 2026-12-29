@@ -106,17 +106,65 @@ func (f *FileSink) Emit(e Event) error {
 	return err
 }
 
-// HTTPSink POSTs one event to BaseURL/v1/events.
+// HTTPSink POSTs one event to BaseURL/v1/events. Transport outages are
+// best-effort: events are dropped during a cooldown, not queued for replay.
 type HTTPSink struct {
 	BaseURL string
 	Token   string
 	Client  *http.Client
+
+	mu      sync.Mutex
+	retryAt time.Time
+	probing bool
 }
+
+const httpCooldown = 30 * time.Second
 
 func (h *HTTPSink) Emit(e Event) error {
 	if h == nil || strings.TrimSpace(h.BaseURL) == "" {
 		return errors.New("emit: http sink url required")
 	}
+
+	// Guard only cooldown state, never the network request.
+	h.mu.Lock()
+	probe := !h.retryAt.IsZero()
+	if h.probing || (probe && time.Now().Before(h.retryAt)) {
+		h.mu.Unlock()
+		return nil
+	}
+	if probe {
+		h.probing = true
+	}
+	h.mu.Unlock()
+
+	failed, responded := false, false
+	defer func() {
+		if !failed && !probe {
+			return
+		}
+		transition := ""
+		h.mu.Lock()
+		if failed && (probe || h.retryAt.IsZero()) {
+			if h.retryAt.IsZero() {
+				transition = "paused"
+			}
+			h.retryAt = time.Now().Add(httpCooldown)
+		} else if probe && responded {
+			h.retryAt = time.Time{}
+			transition = "resumed"
+		}
+		if probe {
+			h.probing = false
+		}
+		h.mu.Unlock()
+		switch transition {
+		case "paused":
+			log.Printf("console http sink paused for %s", httpCooldown)
+		case "resumed":
+			log.Print("console http sink resumed")
+		}
+	}()
+
 	e = normalize(e)
 	body, err := json.Marshal(e)
 	if err != nil {
@@ -137,8 +185,16 @@ func (h *HTTPSink) Emit(e Event) error {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		if resp != nil {
+			// A redirect policy can reject an HTTP response.
+			_ = resp.Body.Close()
+			responded = true
+			return err
+		}
+		failed = true
+		return nil
 	}
+	responded = true
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode != http.StatusCreated {

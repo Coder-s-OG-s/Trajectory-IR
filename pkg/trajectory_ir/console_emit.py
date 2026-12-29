@@ -7,6 +7,7 @@ Unset means no sink. Failures are logged and never raised to the caller.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import os
@@ -16,6 +17,8 @@ import urllib.error
 import urllib.request
 import uuid
 from datetime import UTC, datetime
+from threading import Lock
+from time import monotonic
 from typing import Any
 
 log = logging.getLogger("trajectory_ir.console_emit")
@@ -24,6 +27,7 @@ SCHEMA = "console-events-v1"
 PACKAGES_DIR = "packages"
 MAX_STAGE_BYTES = 64 * 1024 * 1024
 OBSERVATION_BUDGET = 50000
+_HTTP_COOLDOWN_SECONDS = 30
 _TIR_MAGIC = bytes.fromhex("504b0304")  # zip local file header
 _TIR_NAME = re.compile(r"^[A-Za-z0-9._-]{1,180}\.tir$", re.IGNORECASE)
 
@@ -70,22 +74,60 @@ class FileSink:
 
 
 class HTTPSink:
+    """Best-effort HTTP delivery; drop events during a transport outage."""
+
     def __init__(self, url: str, token: str = ""):
         self.url = url.rstrip("/") + "/v1/events"
         self.token = token
+        self._lock = Lock()
+        self._retry_at: float | None = None
+        self._probing = False
 
     def emit(self, event: dict) -> None:
-        data = json.dumps(event, sort_keys=True).encode("utf-8")
-        req = urllib.request.Request(self.url, data=data, method="POST")
-        req.add_header("Content-Type", "application/json")
-        if self.token:
-            req.add_header("Authorization", "Bearer " + self.token)
+        # Guard only the cooldown state, never the network request.
+        with self._lock:
+            probe = self._retry_at is not None
+            if self._probing or (self._retry_at is not None and monotonic() < self._retry_at):
+                return
+            if probe:
+                self._probing = True
+
+        failed = responded = False
         try:
-            with urllib.request.urlopen(req, timeout=2) as resp:
-                if resp.status != 201:
-                    raise RuntimeError(f"console http sink: status {resp.status}")
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(f"console http sink: status {exc.code}") from exc
+            data = json.dumps(event, sort_keys=True).encode("utf-8")
+            req = urllib.request.Request(self.url, data=data, method="POST")
+            req.add_header("Content-Type", "application/json")
+            if self.token:
+                req.add_header("Authorization", "Bearer " + self.token)
+            try:
+                with urllib.request.urlopen(req, timeout=2) as resp:
+                    responded = True
+                    if resp.status != 201:
+                        raise RuntimeError(f"console http sink: status {resp.status}")
+            except urllib.error.HTTPError as exc:
+                # HTTPError is a URLError subclass, but the console did answer.
+                responded = True
+                exc.close()
+                raise RuntimeError(f"console http sink: status {exc.code}") from exc
+            except (http.client.HTTPException, OSError):
+                failed = True
+        finally:
+            if failed or probe:
+                transition = None
+                with self._lock:
+                    if failed and (probe or self._retry_at is None):
+                        if self._retry_at is None:
+                            transition = "paused"
+                        self._retry_at = monotonic() + _HTTP_COOLDOWN_SECONDS
+                    elif probe and responded:
+                        self._retry_at = None
+                        transition = "resumed"
+                    if probe:
+                        self._probing = False
+                if transition == "paused":
+                    log.warning("console http sink paused for %s seconds", _HTTP_COOLDOWN_SECONDS)
+                elif transition == "resumed":
+                    log.warning("console http sink resumed")
 
 
 def emit(sink: Any, event: dict) -> None:

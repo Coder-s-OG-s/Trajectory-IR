@@ -1,7 +1,13 @@
 """Console emit envelope and non-blocking failure."""
 
+import http.client
 import json
+import socket
+import time
+import urllib.error
 from pathlib import Path
+from threading import Event, Thread
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -13,6 +19,7 @@ from trajectory_ir.client.python.trajectory_client import (
 )
 from trajectory_ir.console_emit import (
     FileSink,
+    HTTPSink,
     emit,
     note_audit,
     note_node,
@@ -295,3 +302,146 @@ def test_exec_tool_emits_tool_call_console_fields(tmp_path: Path):
     assert payload.get("idempotency_key")
     assert payload["seq"] == 2
     assert payload["step_n"] == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError("no response"),
+        urllib.error.URLError("offline"),
+        http.client.BadStatusLine("bad"),
+    ],
+)
+def test_http_sink_cooldown(monkeypatch, caplog, error):
+    now = 100.0
+    monkeypatch.setattr("trajectory_ir.console_emit.monotonic", lambda: now, raising=False)
+    response = MagicMock()
+    response.__enter__.return_value.status = 201
+    send = MagicMock(side_effect=[error, error, response, response])
+    monkeypatch.setattr("trajectory_ir.console_emit.urllib.request.urlopen", send)
+    sink = HTTPSink("http://console.invalid", "token")
+
+    for _ in range(10):
+        emit(sink, {"kind": "node.appended"})
+    assert send.call_count == 1
+    now += 29.9
+    emit(sink, {"kind": "node.appended"})
+    assert send.call_count == 1
+
+    # One failed probe starts a fresh cooldown without logging another outage.
+    now = 130.0
+    emit(sink, {"kind": "node.appended"})
+    emit(sink, {"kind": "node.appended"})
+    assert send.call_count == 2
+    assert sum("paused" in rec.message for rec in caplog.records) == 1
+
+    now = 160.0
+    emit(sink, {"kind": "node.appended"})
+    emit(sink, {"kind": "node.appended"})
+    assert send.call_count == 4
+    assert sum("resumed" in rec.message for rec in caplog.records) == 1
+    req = send.call_args.args[0]
+    assert req.full_url == "http://console.invalid/v1/events"
+    assert req.get_header("Authorization") == "Bearer token"
+    assert send.call_args.kwargs["timeout"] == 2
+
+
+def test_http_error_does_not_pause(monkeypatch):
+    response = MagicMock()
+    response.__enter__.return_value.status = 201
+    bad_request = urllib.error.HTTPError("http://console.invalid", 400, "bad request", None, None)
+    send = MagicMock(side_effect=[bad_request, response])
+    monkeypatch.setattr("trajectory_ir.console_emit.urllib.request.urlopen", send)
+    sink = HTTPSink("http://console.invalid")
+
+    with pytest.raises(RuntimeError, match="status 400"):
+        sink.emit({})
+    sink.emit({})
+    assert send.call_count == 2
+
+
+def test_http_sink_cooldown_is_per_instance(monkeypatch):
+    response = MagicMock()
+    response.__enter__.return_value.status = 201
+    send = MagicMock(side_effect=[TimeoutError("offline"), response])
+    monkeypatch.setattr("trajectory_ir.console_emit.urllib.request.urlopen", send)
+    offline = HTTPSink("http://offline.invalid")
+    healthy = HTTPSink("http://healthy.invalid")
+
+    emit(offline, {})
+    emit(offline, {})
+    emit(healthy, {})
+    assert send.call_count == 2
+    assert send.call_args.args[0].full_url == "http://healthy.invalid/v1/events"
+
+
+def test_http_error_during_probe_resumes_sending(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr("trajectory_ir.console_emit.monotonic", lambda: now)
+    response = MagicMock()
+    response.__enter__.return_value.status = 201
+    bad_request = urllib.error.HTTPError("http://console.invalid", 400, "bad request", None, None)
+    send = MagicMock(side_effect=[TimeoutError("offline"), bad_request, response])
+    monkeypatch.setattr("trajectory_ir.console_emit.urllib.request.urlopen", send)
+    sink = HTTPSink("http://console.invalid")
+    emit(sink, {})
+    now += 30
+    with pytest.raises(RuntimeError, match="status 400"):
+        sink.emit({})
+    sink.emit({})
+    assert send.call_count == 3
+
+
+def test_http_sink_only_one_recovery_probe(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr("trajectory_ir.console_emit.monotonic", lambda: now)
+    started = Event()
+    release = Event()
+    response = MagicMock()
+    response.__enter__.return_value.status = 201
+
+    def probe(*args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return response
+
+    def transport(*args, **kwargs):
+        if send.call_count == 1:
+            raise TimeoutError("offline")
+        if send.call_count == 2:
+            return probe(*args, **kwargs)
+        return response
+
+    send = MagicMock(side_effect=transport)
+    monkeypatch.setattr("trajectory_ir.console_emit.urllib.request.urlopen", send)
+    sink = HTTPSink("http://console.invalid")
+    emit(sink, {})
+    now += 30
+    first = Thread(target=emit, args=(sink, {}))
+    second = Thread(target=emit, args=(sink, {}))
+    first.start()
+    try:
+        assert started.wait(2)
+        second.start()
+        second.join(2)
+        assert not second.is_alive()
+        assert send.call_count == 2
+    finally:
+        release.set()
+        first.join(5)
+        if second.ident is not None:
+            second.join(5)
+    emit(sink, {})
+    assert send.call_count == 3
+
+
+def test_http_sink_unresponsive_server_fast():
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(20)
+        sink = HTTPSink(f"http://127.0.0.1:{server.getsockname()[1]}")
+        start = time.perf_counter()
+        for _ in range(10):
+            emit(sink, {"kind": "node.appended"})
+        elapsed = time.perf_counter() - start
+    assert elapsed < 6.0
