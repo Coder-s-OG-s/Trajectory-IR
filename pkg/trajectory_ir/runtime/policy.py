@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import json
 import re
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from trajectory_ir.runtime.nodes import NODE_KINDS
 from trajectory_ir.runtime.projector import SIZE_METRIC
 
 _ALLOWED_KEYS = frozenset({"default_budget", "always_include_kinds", "size_metric"})
@@ -74,12 +76,15 @@ def policy_from_mapping(data: dict[str, Any]) -> ProjectorPolicy:
         raise PolicyError("always_include_kinds must be a list of non-empty strings")
 
     budget = data.get("default_budget")
-    if budget is not None and not isinstance(budget, int):
+    if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int)):
         raise PolicyError("default_budget must be an integer when set")
 
     metric = data.get("size_metric", SIZE_METRIC)
     if not isinstance(metric, str):
         raise PolicyError("size_metric must be a string")
+
+    for kind in sorted(set(kinds) - NODE_KINDS):
+        warnings.warn(f"Unknown node kind in always_include_kinds: {kind!r}", stacklevel=2)
 
     return ProjectorPolicy(
         always_include_kinds=frozenset(kinds),
@@ -90,6 +95,16 @@ def policy_from_mapping(data: dict[str, Any]) -> ProjectorPolicy:
 
 def _parse_scalar(raw: str) -> Any:
     s = raw.strip()
+    # In this YAML subset only a leading quote starts a quoted scalar.
+    start = 0
+    if s.startswith(("'", '"')):
+        end = s.find(s[0], 1)
+        if end == -1:
+            return s
+        start = end + 1
+    comment = re.search(r"\s+#", s[start:])
+    if comment:
+        s = s[: start + comment.start()]
     if not s or s in {"null", "Null", "NULL", "~"}:
         return None
     if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
