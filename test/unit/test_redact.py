@@ -94,3 +94,13 @@ def test_redact_value_connection_key_names():
     assert redact_value("database_url", "mysql://root:pass@localhost/app") == REDACTED
     assert redact_value("connection_string", "Server=host;Password=x") == REDACTED
     assert redact_value("dsn", "host=db user=app password=secret") == REDACTED
+
+
+def test_redact_value_trajir_private_key():
+    key = "trajir-private-key:" + "0a" * 64
+    assert redact_value("output", key) == REDACTED
+    assert redact_value("output", "trajir-private-key:" + "0A" * 64) == REDACTED
+    assert redact_value("output", f"cat rel.key => {key}\n") == REDACTED
+    assert redact_payload("TOOL_RESULT", {"output": key})["output"] == REDACTED
+    assert redact_value("output", "trajir-private-key:<hex>") == "trajir-private-key:<hex>"
+    assert redact_value("output", "0a" * 32) == "0a" * 32

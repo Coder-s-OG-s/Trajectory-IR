@@ -4,20 +4,40 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
-
 	"strings"
 
 	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/tir"
 )
 
-// Signing keys on disk are hex text, the same encoding trajir verify
-// --trust-key takes for a public key. A private key file holds the full
-// 64-byte Ed25519 private key (seed followed by public key), which is what
-// tir.Sign and tir.ExportOptions.SignKey accept. A 32-byte seed is accepted
-// too and expanded, so keys made by tools that store only the seed work.
+// Signing keys on disk use hex text. A public key file holds the bare hex
+// that trajir verify --trust-key takes. A private key file holds
+// "trajir-private-key:" followed by the full 64-byte Ed25519 private key
+// (seed followed by public key) as hex, which is what tir.Sign and
+// tir.ExportOptions.SignKey accept. The prefix lets the Go and Python
+// redactors recognise a leaked key, and keeps a public key from being
+// mistaken for a private one. 32-byte seeds are not accepted.
+const privateKeyPrefix = "trajir-private-key:"
+
+// emptyFlag returns the first of names that was passed on the command line
+// with an empty value. An unset shell variable such as --sign-key "$KEY"
+// would otherwise look the same as leaving the flag out.
+func emptyFlag(fs *flag.FlagSet, names ...string) string {
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	for _, name := range names {
+		if set[name] && strings.TrimSpace(fs.Lookup(name).Value.String()) == "" {
+			if len(name) == 1 {
+				return "-" + name
+			}
+			return "--" + name
+		}
+	}
+	return ""
+}
 
 // writeKeyFile writes data to path. Without force it refuses to replace an
 // existing file (O_EXCL), so a key is never clobbered by accident. With
@@ -76,8 +96,8 @@ func writeKeyFile(path string, data []byte, perm os.FileMode, force bool) error 
 	return nil
 }
 
-// readPrivateKeyFile loads an Ed25519 private key written as hex (64-byte
-// private key or 32-byte seed). Errors never include key material.
+// readPrivateKeyFile loads an Ed25519 private key in the form written by
+// trajir keygen. Errors never include key material.
 func readPrivateKeyFile(path string) (ed25519.PrivateKey, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -87,24 +107,24 @@ func readPrivateKeyFile(path string) (ed25519.PrivateKey, error) {
 	if text == "" {
 		return nil, fmt.Errorf("signing key %s is empty", path)
 	}
-	decoded, err := hex.DecodeString(text)
+	hexKey, ok := strings.CutPrefix(text, privateKeyPrefix)
+	if !ok {
+		return nil, fmt.Errorf("signing key %s is not a trajir private key (want %s<hex>, as written by trajir keygen; a .pub file cannot sign)", path, privateKeyPrefix)
+	}
+	decoded, err := hex.DecodeString(hexKey)
 	if err != nil {
 		return nil, fmt.Errorf("signing key %s is not hex (want the %d-byte Ed25519 private key as %d hex chars, as written by trajir keygen)", path, ed25519.PrivateKeySize, 2*ed25519.PrivateKeySize)
 	}
-	switch len(decoded) {
-	case ed25519.PrivateKeySize:
-		// Reject a key whose embedded public half does not match its seed,
-		// which would otherwise sign with a public key verify cannot match.
-		derived := ed25519.NewKeyFromSeed(decoded[:ed25519.SeedSize])
-		if !equalBytes(derived, decoded) {
-			return nil, fmt.Errorf("signing key %s is not a valid Ed25519 private key", path)
-		}
-		return ed25519.PrivateKey(decoded), nil
-	case ed25519.SeedSize:
-		return ed25519.NewKeyFromSeed(decoded), nil
-	default:
-		return nil, fmt.Errorf("signing key %s decodes to %d bytes, want %d (private key) or %d (seed)", path, len(decoded), ed25519.PrivateKeySize, ed25519.SeedSize)
+	if len(decoded) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("signing key %s decodes to %d bytes, want %d (private key)", path, len(decoded), ed25519.PrivateKeySize)
 	}
+	// Reject a key whose embedded public half does not match its seed,
+	// which would otherwise sign with a public key verify cannot match.
+	derived := ed25519.NewKeyFromSeed(decoded[:ed25519.SeedSize])
+	if !equalBytes(derived, decoded) {
+		return nil, fmt.Errorf("signing key %s is not a valid Ed25519 private key", path)
+	}
+	return ed25519.PrivateKey(decoded), nil
 }
 
 func equalBytes(a, b []byte) bool {
@@ -129,10 +149,29 @@ func checkKeyID(want string, pub ed25519.PublicKey) error {
 	return nil
 }
 
+// checkReplaceable returns an error unless dest is missing or a regular
+// file. Directories, symlinks and special files are never replaced.
+func checkReplaceable(dest string) error {
+	st, err := os.Lstat(dest)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file; refusing to replace it", dest)
+	}
+	return nil
+}
+
 // renameReplace renames src onto dest, replacing dest. On Windows a rename
 // cannot replace an existing file, so dest is moved aside first and put
 // back if the second rename fails.
 func renameReplace(src, dest string) error {
+	if err := checkReplaceable(dest); err != nil {
+		return err
+	}
 	err := os.Rename(src, dest)
 	if err == nil {
 		return nil

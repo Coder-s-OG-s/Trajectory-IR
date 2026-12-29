@@ -54,6 +54,27 @@ func TestRedactValueMatchesPythonSecretShapes(t *testing.T) {
 	}
 }
 
+func TestRedactValueTrajirPrivateKey(t *testing.T) {
+	key := "trajir-private-key:" + strings.Repeat("0a", 64)
+	for _, v := range []string{
+		key,
+		"trajir-private-key:" + strings.Repeat("0A", 64),
+		"cat rel.key => " + key + "\n",
+	} {
+		if got := redact.RedactValue("output", v); got != redact.Redacted {
+			t.Fatalf("%q => %#v", v, got)
+		}
+	}
+	for _, v := range []string{
+		"trajir-private-key:<hex>",
+		strings.Repeat("0a", 32),
+	} {
+		if got := redact.RedactValue("output", v); got != v {
+			t.Fatalf("%q => %#v", v, got)
+		}
+	}
+}
+
 func TestRedactValueListRedactsSecretShapedStrings(t *testing.T) {
 	out := redact.RedactValue("notes", []any{"benign", "AKIAABCDEFGHIJKLMNOP"})
 	list := out.([]any)

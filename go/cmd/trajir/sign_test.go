@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -79,7 +81,11 @@ func TestKeygenWritesKeypair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	priv, err := hex.DecodeString(strings.TrimSpace(string(privRaw)))
+	privHex, ok := strings.CutPrefix(strings.TrimSpace(string(privRaw)), "trajir-private-key:")
+	if !ok {
+		t.Fatal("private key file has no trajir-private-key: prefix")
+	}
+	priv, err := hex.DecodeString(privHex)
 	if err != nil || len(priv) != ed25519.PrivateKeySize {
 		t.Fatalf("private key file is not %d hex bytes: %v", ed25519.PrivateKeySize, err)
 	}
@@ -95,7 +101,7 @@ func TestKeygenWritesKeypair(t *testing.T) {
 	if !equalBytes(ed25519.PrivateKey(priv).Public().(ed25519.PublicKey), pub) {
 		t.Fatal("public key does not match private key")
 	}
-	if strings.Contains(out, strings.TrimSpace(string(privRaw))) || strings.Contains(errOut, strings.TrimSpace(string(privRaw))) {
+	if strings.Contains(out, privHex[:64]) || strings.Contains(errOut, privHex[:64]) {
 		t.Fatal("keygen printed the private key")
 	}
 	if !strings.Contains(out, pubHex) || !strings.Contains(out, tir.KeyID(pub)) {
@@ -241,18 +247,55 @@ func TestSignRoundTripWithVerify(t *testing.T) {
 	h.mustRun("", "verify", dst, "--require-signature", "--trust-key", pubHex)
 }
 
-func TestSignAcceptsSeedFile(t *testing.T) {
-	h, traj := recordedRun(t)
-	privPath, pubHex, _ := genKeys(t, h, h.project, "seed")
-	raw, _ := os.ReadFile(privPath)
-	priv, _ := hex.DecodeString(strings.TrimSpace(string(raw)))
-	seedPath := filepath.Join(h.project, "seed-only.key")
-	if err := os.WriteFile(seedPath, []byte(hex.EncodeToString(priv[:ed25519.SeedSize])+"\n"), 0o600); err != nil {
+// readKeyHex returns the hex part of a private key file.
+func readKeyHex(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
+	return strings.TrimPrefix(strings.TrimSpace(string(raw)), privateKeyPrefix)
+}
+
+func TestSignRejectsSeedAndPublicKeyFiles(t *testing.T) {
+	h, traj := recordedRun(t)
+	privPath, pubHex, _ := genKeys(t, h, h.project, "seed")
+	privHex := readKeyHex(t, privPath)
+	seedHex := privHex[:2*ed25519.SeedSize]
 	pack := exportUnsigned(t, h, traj, "seed.tir")
-	h.mustRun("", "sign", pack, "--sign-key", seedPath)
-	h.mustRun("", "verify", pack, "--require-signature", "--trust-key", pubHex)
+
+	files := map[string]string{filepath.Join(h.project, "seed.pub"): "not a trajir private key"}
+	for name, tc := range map[string][2]string{
+		"bare-seed.key":     {seedHex, "not a trajir private key"},
+		"bare-full.key":     {privHex, "not a trajir private key"},
+		"prefixed-seed.key": {privateKeyPrefix + seedHex, "decodes to 32 bytes"},
+		"prefixed-pub.key":  {privateKeyPrefix + pubHex, "decodes to 32 bytes"},
+	} {
+		p := filepath.Join(h.project, name)
+		writeTestFile(t, p, tc[0]+"\n")
+		files[p] = tc[1]
+	}
+	out := filepath.Join(h.project, "never.tir")
+	for p, want := range files {
+		for _, args := range [][]string{
+			{"sign", pack, "--sign-key", p},
+			{"export", "--project", h.project, "--host", "claude", "--trajectory", traj, "--sign-key", p, "-o", out},
+		} {
+			code, _, errOut := h.run("", args...)
+			if code != 1 || !strings.Contains(errOut, want) {
+				t.Errorf("%s --sign-key %s: exit %d stderr %q", args[0], filepath.Base(p), code, errOut)
+			}
+			if strings.Contains(errOut, seedHex) {
+				t.Errorf("%s: stderr leaks key material", args[0])
+			}
+		}
+	}
+	if _, ok := zipMembers(t, pack)[tir.SignatureMemberName]; ok {
+		t.Fatal("a rejected key signed the package")
+	}
+	if exists(out) {
+		t.Fatal("export with a rejected key wrote a package")
+	}
 }
 
 func TestSignFailures(t *testing.T) {
@@ -262,14 +305,14 @@ func TestSignFailures(t *testing.T) {
 	pack := exportUnsigned(t, h, traj, "pack.tir")
 
 	badHex := filepath.Join(h.project, "bad.key")
-	_ = os.WriteFile(badHex, []byte("not-a-hex-key\n"), 0o600)
+	_ = os.WriteFile(badHex, []byte(privateKeyPrefix+"not-a-hex-key\n"), 0o600)
 	shortKey := filepath.Join(h.project, "short.key")
-	_ = os.WriteFile(shortKey, []byte("abcd\n"), 0o600)
+	_ = os.WriteFile(shortKey, []byte(privateKeyPrefix+"abcd\n"), 0o600)
 	corruptPriv := filepath.Join(h.project, "corrupt.key")
-	raw, _ := os.ReadFile(privPath)
-	priv, _ := hex.DecodeString(strings.TrimSpace(string(raw)))
+	privHex := readKeyHex(t, privPath)
+	priv, _ := hex.DecodeString(privHex)
 	priv[len(priv)-1] ^= 0xff
-	_ = os.WriteFile(corruptPriv, []byte(hex.EncodeToString(priv)), 0o600)
+	_ = os.WriteFile(corruptPriv, []byte(privateKeyPrefix+hex.EncodeToString(priv)), 0o600)
 	notZip := filepath.Join(h.project, "notzip.tir")
 	_ = os.WriteFile(notZip, []byte("this is not a zip"), 0o644)
 
@@ -291,7 +334,7 @@ func TestSignFailures(t *testing.T) {
 		if code != 1 || !strings.HasPrefix(errOut, "trajir sign:") || !strings.Contains(errOut, tc.want) {
 			t.Errorf("%s: exit %d stderr %q", tc.name, code, errOut)
 		}
-		if strings.Contains(errOut, strings.TrimSpace(string(raw))) {
+		if strings.Contains(errOut, privHex[:64]) {
 			t.Errorf("%s: stderr leaks key material", tc.name)
 		}
 	}
@@ -330,8 +373,6 @@ func TestSignFailures(t *testing.T) {
 	h.mustRun("", "verify", pack, "--trust-key", pubHex)
 
 	// Tampered after signing: fails.
-	members := zipMembers(t, pack)
-	_ = members
 	tampered := filepath.Join(h.project, "tampered.tir")
 	rewriteMember(t, pack, tampered)
 	if code, _, errOut := h.run("", "verify", tampered, "--require-signature", "--trust-key", pubHex); code == 0 {
@@ -355,6 +396,11 @@ func rewriteMember(t *testing.T, src, dst string) {
 		t.Fatalf("no nodes.ndjson member in %v", keysOf(members))
 	}
 	members[target] += "\n"
+	writeZip(t, dst, members)
+}
+
+func writeZip(t *testing.T, dst string, members map[string]string) {
+	t.Helper()
 	f, err := os.Create(dst)
 	if err != nil {
 		t.Fatal(err)
@@ -456,4 +502,366 @@ func values(m map[string]string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+func writeTestFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readTestFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func assertNoTempFiles(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		n := e.Name()
+		if strings.HasSuffix(n, ".tmp") || strings.HasSuffix(n, ".trajir-replace-bak") {
+			t.Errorf("leftover file %s in %s", n, dir)
+		}
+	}
+}
+
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create symlinks: %v", err)
+		}
+		t.Fatal(err)
+	}
+}
+
+func TestSigningFlagsRejectEmptyValues(t *testing.T) {
+	h, traj := recordedRun(t)
+	privPath, _, _ := genKeys(t, h, h.project, "signer")
+	pack := exportUnsigned(t, h, traj, "pack.tir")
+	before := readTestFile(t, pack)
+	out := filepath.Join(h.project, "never.tir")
+	export := func(extra ...string) []string {
+		return append([]string{"export", "--project", h.project, "--host", "claude", "--trajectory", traj, "-o", out}, extra...)
+	}
+	cases := []struct {
+		flag string
+		args []string
+	}{
+		{"--sign-key", export("--sign-key", "")},
+		{"--sign-key", export("--sign-key=")},
+		{"--key-id", export("--sign-key", privPath, "--key-id", "")},
+		{"--key-id", export("--key-id", "")},
+		{"--signer-id", export("--sign-key", privPath, "--signer-id", "")},
+		{"--sign-key", []string{"sign", pack, "--sign-key", ""}},
+		{"--key-id", []string{"sign", pack, "--sign-key", privPath, "--key-id", ""}},
+		{"--signer-id", []string{"sign", pack, "--sign-key", privPath, "--signer-id", " "}},
+		{"-o", []string{"sign", pack, "--sign-key", privPath, "-o", ""}},
+		{"-o", []string{"sign", "-o=", pack, "--sign-key", privPath}},
+	}
+	for _, tc := range cases {
+		code, _, errOut := h.run("", tc.args...)
+		if code != 2 || !strings.Contains(errOut, tc.flag+" was passed with an empty value") {
+			t.Errorf("%q: exit %d stderr %q", tc.args, code, errOut)
+		}
+	}
+	if exists(out) {
+		t.Fatal("export with an empty flag wrote a package")
+	}
+	if readTestFile(t, pack) != before {
+		t.Fatal("sign with an empty flag changed the package")
+	}
+}
+
+func TestSignFailureKeepsExistingOutput(t *testing.T) {
+	h, traj := recordedRun(t)
+	privPath, pubHex, _ := genKeys(t, h, h.project, "signer")
+	pack := exportUnsigned(t, h, traj, "pack.tir")
+	out := filepath.Join(h.project, "out.tir")
+	writeTestFile(t, out, "previous output")
+
+	bad := filepath.Join(h.project, "bad.tir")
+	writeTestFile(t, bad, "this is not a zip")
+	if code, _, errOut := h.run("", "sign", bad, "--sign-key", privPath, "-o", out); code != 1 {
+		t.Fatalf("exit %d stderr %q", code, errOut)
+	}
+	if readTestFile(t, out) != "previous output" {
+		t.Fatal("failed sign changed the existing -o file")
+	}
+
+	// A failure inside the signing step, after the package passed validation.
+	key, err := readPrivateKeyFile(privPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("boom")
+	failing := func(path string, _ ed25519.PrivateKey, _ tir.SignerMeta) error {
+		if path == out || path == pack {
+			t.Errorf("signing %s directly instead of a temp file", path)
+		}
+		return boom
+	}
+	before := readTestFile(t, pack)
+	for _, dest := range []string{out, pack} {
+		if err := signPackage(pack, dest, key, tir.SignerMeta{}, failing); !errors.Is(err, boom) {
+			t.Fatalf("err = %v, want boom", err)
+		}
+	}
+	if readTestFile(t, out) != "previous output" || readTestFile(t, pack) != before {
+		t.Fatal("failed signing step changed a file")
+	}
+	assertNoTempFiles(t, h.project)
+
+	// A successful sign still replaces an existing regular file.
+	h.mustRun("", "sign", pack, "--sign-key", privPath, "-o", out)
+	h.mustRun("", "verify", out, "--require-signature", "--trust-key", pubHex)
+	assertNoTempFiles(t, h.project)
+}
+
+func TestSignRejectsOutputOverKeyFile(t *testing.T) {
+	h, traj := recordedRun(t)
+	privPath, _, _ := genKeys(t, h, h.project, "signer")
+	pack := exportUnsigned(t, h, traj, "pack.tir")
+	before := readTestFile(t, privPath)
+	t.Chdir(h.project)
+
+	outs := []string{privPath, "signer.key", "." + string(filepath.Separator) + "signer.key"}
+	hard := filepath.Join(h.project, "hard.key")
+	if err := os.Link(privPath, hard); err == nil {
+		outs = append(outs, hard)
+	}
+	link := filepath.Join(h.project, "link.key")
+	if err := os.Symlink(privPath, link); err == nil {
+		outs = append(outs, link)
+	}
+	for _, o := range outs {
+		for _, args := range [][]string{
+			{"sign", pack, "--sign-key", privPath, "-o", o},
+			{"export", "--project", h.project, "--host", "claude", "--trajectory", traj, "--sign-key", privPath, "-o", o},
+		} {
+			code, _, errOut := h.run("", args...)
+			if code != 2 || !strings.Contains(errOut, "is the --sign-key file") {
+				t.Errorf("%s -o %s: exit %d stderr %q", args[0], o, code, errOut)
+			}
+		}
+	}
+	if readTestFile(t, privPath) != before {
+		t.Fatal("the key file was changed")
+	}
+}
+
+func TestSignRejectsInvalidPackages(t *testing.T) {
+	h, traj := recordedRun(t)
+	privPath, _, _ := genKeys(t, h, h.project, "signer")
+	pack := exportUnsigned(t, h, traj, "pack.tir")
+
+	notZip := filepath.Join(h.project, "notzip.tir")
+	writeTestFile(t, notZip, "this is not a zip")
+	noManifest := filepath.Join(h.project, "nomanifest.tir")
+	members := zipMembers(t, pack)
+	delete(members, "manifest.json")
+	writeZip(t, noManifest, members)
+	badNode := filepath.Join(h.project, "badnode.tir")
+	members = zipMembers(t, pack)
+	edited := strings.Replace(members["nodes.ndjson"], "deploy", "destroy", 1)
+	if edited == members["nodes.ndjson"] {
+		t.Fatal("could not edit nodes.ndjson")
+	}
+	members["nodes.ndjson"] = edited
+	writeZip(t, badNode, members)
+
+	for _, p := range []string{notZip, noManifest, badNode} {
+		before := readTestFile(t, p)
+		out := filepath.Join(h.project, "never.tir")
+		for _, extra := range [][]string{nil, {"-o", out}} {
+			code, _, errOut := h.run("", append([]string{"sign", p, "--sign-key", privPath}, extra...)...)
+			if code != 1 || !strings.Contains(errOut, "refusing to sign an invalid package") {
+				t.Errorf("%s: exit %d stderr %q", filepath.Base(p), code, errOut)
+			}
+		}
+		if readTestFile(t, p) != before || exists(out) {
+			t.Errorf("%s: refused sign wrote output", filepath.Base(p))
+		}
+	}
+	assertNoTempFiles(t, h.project)
+}
+
+func TestSignRejectsTamperedSignedPackage(t *testing.T) {
+	h, traj := recordedRun(t)
+	privPath, _, _ := genKeys(t, h, h.project, "signer")
+	otherPriv, otherPub, _ := genKeys(t, h, h.project, "other")
+	pack := exportUnsigned(t, h, traj, "pack.tir")
+	h.mustRun("", "sign", pack, "--sign-key", privPath)
+
+	members := zipMembers(t, pack)
+	var manifest map[string]any
+	if err := json.Unmarshal([]byte(members["manifest.json"]), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest["redacted"] = true
+	edited, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members["manifest.json"] = string(edited)
+	tampered := filepath.Join(h.project, "tampered.tir")
+	writeZip(t, tampered, members)
+
+	// Without its signature the edited package is structurally valid, so
+	// only the signature check can catch the edit.
+	delete(members, tir.SignatureMemberName)
+	stripped := filepath.Join(h.project, "stripped.tir")
+	writeZip(t, stripped, members)
+	if _, err := tir.Load(stripped); err != nil {
+		t.Fatalf("edited manifest should load when unsigned: %v", err)
+	}
+
+	before := readTestFile(t, tampered)
+	for _, key := range []string{privPath, otherPriv} {
+		code, _, errOut := h.run("", "sign", tampered, "--sign-key", key)
+		if code != 1 || !strings.Contains(errOut, "existing signature is invalid") {
+			t.Errorf("exit %d stderr %q", code, errOut)
+		}
+	}
+	if readTestFile(t, tampered) != before {
+		t.Fatal("refused sign changed the tampered package")
+	}
+
+	// An intact package signed by another key can still be re-signed.
+	h.mustRun("", "sign", pack, "--sign-key", otherPriv)
+	h.mustRun("", "verify", pack, "--require-signature", "--trust-key", otherPub)
+}
+
+func TestSignResolvesSymlinkedPackage(t *testing.T) {
+	h, traj := recordedRun(t)
+	privPath, pubHex, _ := genKeys(t, h, h.project, "signer")
+	for i, withOut := range []bool{false, true} {
+		real := exportUnsigned(t, h, traj, fmt.Sprintf("real%d.tir", i))
+		link := filepath.Join(h.project, fmt.Sprintf("link%d.tir", i))
+		symlinkOrSkip(t, real, link)
+		args := []string{"sign", link, "--sign-key", privPath}
+		if withOut {
+			args = append(args, "-o", link)
+		}
+		h.mustRun("", args...)
+		st, err := os.Lstat(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode()&os.ModeSymlink == 0 {
+			t.Fatal("sign replaced the symlink")
+		}
+		h.mustRun("", "verify", real, "--require-signature", "--trust-key", pubHex)
+		h.mustRun("", "verify", link, "--require-signature", "--trust-key", pubHex)
+	}
+
+	// A different symlink given as -o is not a regular file and is refused.
+	src := exportUnsigned(t, h, traj, "src.tir")
+	other := filepath.Join(h.project, "other.tir")
+	writeTestFile(t, other, "keep")
+	link := filepath.Join(h.project, "otherlink.tir")
+	symlinkOrSkip(t, other, link)
+	if code, _, errOut := h.run("", "sign", src, "--sign-key", privPath, "-o", link); code != 1 || !strings.Contains(errOut, "not a regular file") {
+		t.Fatalf("exit %d stderr %q", code, errOut)
+	}
+	if readTestFile(t, link) != "keep" {
+		t.Fatal("sign -o changed the symlink target")
+	}
+}
+
+func makeDirWithFile(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, "inside"), "keep")
+}
+
+func assertDirUntouched(t *testing.T, dir string) {
+	t.Helper()
+	st, err := os.Lstat(dir)
+	if err != nil || !st.IsDir() {
+		t.Fatalf("%s is no longer a directory (%v)", dir, err)
+	}
+	if readTestFile(t, filepath.Join(dir, "inside")) != "keep" {
+		t.Fatalf("contents of %s changed", dir)
+	}
+}
+
+func TestSignRejectsDirectoryOutput(t *testing.T) {
+	h, traj := recordedRun(t)
+	privPath, _, _ := genKeys(t, h, h.project, "signer")
+	pack := exportUnsigned(t, h, traj, "pack.tir")
+	dir := filepath.Join(h.project, "outdir")
+	makeDirWithFile(t, dir)
+	if code, _, errOut := h.run("", "sign", pack, "--sign-key", privPath, "-o", dir); code != 1 || !strings.Contains(errOut, "not a regular file") {
+		t.Fatalf("exit %d stderr %q", code, errOut)
+	}
+	assertDirUntouched(t, dir)
+	if err := renameReplace(pack, dir); err == nil {
+		t.Fatal("renameReplace accepted a directory")
+	}
+	assertDirUntouched(t, dir)
+	assertNoTempFiles(t, h.project)
+}
+
+func TestKeygenRejectsDirectoryTarget(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []struct{ dirExt, fileExt string }{{".key", ".pub"}, {".pub", ".key"}} {
+		prefix := filepath.Join(h.project, "k"+tc.dirExt[1:])
+		makeDirWithFile(t, prefix+tc.dirExt)
+		for _, extra := range [][]string{nil, {"--force"}} {
+			code, _, errOut := h.run("", append([]string{"keygen", "-o", prefix}, extra...)...)
+			if code != 1 || !strings.Contains(errOut, "not a regular file") {
+				t.Errorf("%s %v: exit %d stderr %q", tc.dirExt, extra, code, errOut)
+			}
+			assertDirUntouched(t, prefix+tc.dirExt)
+			if exists(prefix + tc.fileExt) {
+				t.Errorf("refused keygen wrote %s", tc.fileExt)
+			}
+		}
+		// --force must not replace the other half before failing.
+		writeTestFile(t, prefix+tc.fileExt, "old")
+		if code, _, _ := h.run("", "keygen", "--force", "-o", prefix); code != 1 {
+			t.Errorf("%s --force: exit %d, want 1", tc.dirExt, code)
+		}
+		if readTestFile(t, prefix+tc.fileExt) != "old" {
+			t.Errorf("refused keygen --force replaced %s", tc.fileExt)
+		}
+		assertDirUntouched(t, prefix+tc.dirExt)
+	}
+	assertNoTempFiles(t, h.project)
+}
+
+func TestExportRedactsTrajirPrivateKey(t *testing.T) {
+	h := newHarness(t)
+	privPath, pubHex, _ := genKeys(t, h, h.project, "signer")
+	privHex := readKeyHex(t, privPath)
+	in := map[string]any{"command": "cat signer.key"}
+	h.mustRun(claudeEvent(h, "t1", "Bash", in, nil), "hook", "pre", "--host", "claude")
+	resp := map[string]any{"tool_response": "contents: " + readTestFile(t, privPath) + "public: " + pubHex}
+	h.mustRun(claudeEvent(h, "t1", "Bash", in, resp), "hook", "post", "--host", "claude")
+
+	plain := exportUnsigned(t, h, "claude-abc123", "plain.tir")
+	if !strings.Contains(zipMembers(t, plain)["nodes.ndjson"], privHex) {
+		t.Fatal("plain export does not contain the key; redaction test would be vacuous")
+	}
+	red := filepath.Join(h.project, "red.tir")
+	h.mustRun("", "export", "--project", h.project, "--host", "claude", "--trajectory", "claude-abc123", "--redacted", "-o", red)
+	all := strings.Join(values(zipMembers(t, red)), "")
+	if strings.Contains(all, privHex[:64]) {
+		t.Fatal("--redacted export still contains the private key")
+	}
+	if !strings.Contains(all, "[REDACTED]") {
+		t.Fatal("--redacted export has no [REDACTED] marker")
+	}
 }

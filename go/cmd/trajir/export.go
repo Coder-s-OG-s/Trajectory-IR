@@ -62,7 +62,7 @@ func cmdExport(args []string, c cliIO) int {
 	tenant := fs.String("tenant", "local", "tenant id")
 	mode := fs.String("mode", "thin", "package mode: thin or fat")
 	out := fs.String("o", "", "output .tir path (default <trajectory>.tir in the current directory)")
-	signKey := fs.String("sign-key", "", "sign the package with the hex Ed25519 private key in this file (from trajir keygen)")
+	signKey := fs.String("sign-key", "", "sign the package with the Ed25519 private key in this file (from trajir keygen)")
 	keyID := fs.String("key-id", "", "expected key id of --sign-key; fails if it does not match")
 	signerID := fs.String("signer-id", "", "optional signer identity written to SIGNATURE signer.id")
 	redacted := fs.Bool("redacted", false, "strip thoughts and secret-like fields before writing the package")
@@ -78,6 +78,10 @@ func cmdExport(args []string, c cliIO) int {
 	}
 	if *traj == "" {
 		fmt.Fprintln(c.stderr, exportUsage)
+		return 2
+	}
+	if name := emptyFlag(fs, "sign-key", "key-id", "signer-id"); name != "" {
+		fmt.Fprintf(c.stderr, "trajir export: %s was passed with an empty value\n%s\n", name, exportUsage)
 		return 2
 	}
 	if *signKey == "" && (*keyID != "" || *signerID != "") {
@@ -117,6 +121,10 @@ func cmdExport(args []string, c cliIO) int {
 	dest := *out
 	if dest == "" {
 		dest = *traj + ".tir"
+	}
+	if signPriv != nil && sameFile(dest, *signKey) {
+		fmt.Fprintf(c.stderr, "trajir export: output %s is the --sign-key file; refusing to overwrite it\n", dest)
+		return 2
 	}
 	nl, err := openRunLog(dir)
 	if err != nil {

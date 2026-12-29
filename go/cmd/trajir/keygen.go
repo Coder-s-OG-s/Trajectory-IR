@@ -16,7 +16,7 @@ const keygenUsage = "usage: trajir keygen [-o prefix] [--force] [--json]"
 
 // cmdKeygen writes a new Ed25519 signing keypair:
 //
-//	<prefix>.key  hex private key, mode 0600
+//	<prefix>.key  trajir-private-key:<hex> private key, mode 0600
 //	<prefix>.pub  hex public key, mode 0644, ready for trajir verify --trust-key
 //
 // The private key is only written to its file, never printed.
@@ -39,6 +39,14 @@ func cmdKeygen(args []string, c cliIO) int {
 	}
 	privPath := *prefix + ".key"
 	pubPath := *prefix + ".pub"
+	// Check both paths before writing either, so a directory at <prefix>.pub
+	// does not leave <prefix>.key already replaced.
+	for _, p := range []string{privPath, pubPath} {
+		if err := checkReplaceable(p); err != nil {
+			fmt.Fprintf(c.stderr, "trajir keygen: %v\n", err)
+			return 1
+		}
+	}
 	if !*force {
 		for _, p := range []string{privPath, pubPath} {
 			if _, err := os.Lstat(p); err == nil {
@@ -53,7 +61,7 @@ func cmdKeygen(args []string, c cliIO) int {
 		fmt.Fprintf(c.stderr, "trajir keygen: generate key: %v\n", err)
 		return 1
 	}
-	if err := writeKeyFile(privPath, []byte(hex.EncodeToString(priv)+"\n"), 0o600, *force); err != nil {
+	if err := writeKeyFile(privPath, []byte(privateKeyPrefix+hex.EncodeToString(priv)+"\n"), 0o600, *force); err != nil {
 		fmt.Fprintf(c.stderr, "trajir keygen: %v\n", err)
 		return 1
 	}
