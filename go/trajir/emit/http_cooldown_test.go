@@ -34,10 +34,14 @@ func consoleResponse(status int) *http.Response {
 
 // Move the retry deadline instead of sleeping through a real 30-second cooldown.
 func expireCooldown(sink *HTTPSink) {
-	sink.mu.Lock()
-	sink.retryAt = time.Now().Add(-time.Second)
-	sink.mu.Unlock()
+	state := stateForHTTPSink(sink)
+	state.mu.Lock()
+	state.retryAt = time.Now().Add(-time.Second)
+	state.mu.Unlock()
 }
+
+// Compile guard for the original unkeyed literal shape.
+var _ = HTTPSink{"", "", nil}
 
 func TestHTTPSinkCooldown(t *testing.T) {
 	var logs bytes.Buffer
@@ -62,7 +66,7 @@ func TestHTTPSinkCooldown(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("offline console received %d requests, want 1", calls)
 	}
-	if remaining := time.Until(sink.retryAt); remaining <= 0 || remaining > httpCooldown {
+	if remaining := time.Until(stateForHTTPSink(sink).retryAt); remaining <= 0 || remaining > httpCooldown {
 		t.Fatalf("unexpected cooldown: %s", remaining)
 	}
 
@@ -199,5 +203,29 @@ func TestHTTPSinkErrorWithResponseClosesBodyAndClearsCooldown(t *testing.T) {
 	}
 	if err := sink.Emit(Event{}); err != nil || calls != 3 {
 		t.Fatalf("HTTP response with error must clear cooldown: calls=%d err=%v", calls, err)
+	}
+}
+
+func TestHTTPSinkStateIdentity(t *testing.T) {
+	sink := &HTTPSink{"http://same", "", nil}
+	other := &HTTPSink{"http://same", "", nil}
+	const workers = 64
+	start := make(chan struct{})
+	results := make(chan *httpSinkState, workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			<-start
+			results <- stateForHTTPSink(sink)
+		}()
+	}
+	close(start)
+	first := <-results
+	for i := 1; i < workers; i++ {
+		if state := <-results; state != first {
+			t.Fatal("concurrent access created multiple states for one sink")
+		}
+	}
+	if stateForHTTPSink(other) == first {
+		t.Fatal("distinct sinks must not share cooldown state")
 	}
 }

@@ -17,10 +17,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"weak"
 )
 
 const SchemaVersion = "console-events-v1"
@@ -112,10 +114,31 @@ type HTTPSink struct {
 	BaseURL string
 	Token   string
 	Client  *http.Client
+}
 
+// Keep cooldown state outside HTTPSink so existing unkeyed literals still compile.
+// Weak keys and cleanup avoid retaining sinks solely because they emitted events.
+type httpSinkState struct {
 	mu      sync.Mutex
 	retryAt time.Time
 	probing bool
+}
+
+var httpSinkStates sync.Map // weak.Pointer[HTTPSink] -> *httpSinkState
+
+func stateForHTTPSink(h *HTTPSink) *httpSinkState {
+	defer runtime.KeepAlive(h)
+	key := weak.Make(h)
+	if state, ok := httpSinkStates.Load(key); ok {
+		return state.(*httpSinkState)
+	}
+	state, loaded := httpSinkStates.LoadOrStore(key, &httpSinkState{})
+	if !loaded {
+		runtime.AddCleanup(h, func(key weak.Pointer[HTTPSink]) {
+			httpSinkStates.Delete(key)
+		}, key)
+	}
+	return state.(*httpSinkState)
 }
 
 const httpCooldown = 30 * time.Second
@@ -125,17 +148,20 @@ func (h *HTTPSink) Emit(e Event) error {
 		return errors.New("emit: http sink url required")
 	}
 
+	defer runtime.KeepAlive(h)
+	state := stateForHTTPSink(h)
+
 	// Guard only cooldown state, never the network request.
-	h.mu.Lock()
-	probe := !h.retryAt.IsZero()
-	if h.probing || (probe && time.Now().Before(h.retryAt)) {
-		h.mu.Unlock()
+	state.mu.Lock()
+	probe := !state.retryAt.IsZero()
+	if state.probing || (probe && time.Now().Before(state.retryAt)) {
+		state.mu.Unlock()
 		return nil
 	}
 	if probe {
-		h.probing = true
+		state.probing = true
 	}
-	h.mu.Unlock()
+	state.mu.Unlock()
 
 	failed, responded := false, false
 	defer func() {
@@ -143,20 +169,20 @@ func (h *HTTPSink) Emit(e Event) error {
 			return
 		}
 		transition := ""
-		h.mu.Lock()
-		if failed && (probe || h.retryAt.IsZero()) {
-			if h.retryAt.IsZero() {
+		state.mu.Lock()
+		if failed && (probe || state.retryAt.IsZero()) {
+			if state.retryAt.IsZero() {
 				transition = "paused"
 			}
-			h.retryAt = time.Now().Add(httpCooldown)
+			state.retryAt = time.Now().Add(httpCooldown)
 		} else if probe && responded {
-			h.retryAt = time.Time{}
+			state.retryAt = time.Time{}
 			transition = "resumed"
 		}
 		if probe {
-			h.probing = false
+			state.probing = false
 		}
-		h.mu.Unlock()
+		state.mu.Unlock()
 		switch transition {
 		case "paused":
 			log.Printf("console http sink paused for %s", httpCooldown)
