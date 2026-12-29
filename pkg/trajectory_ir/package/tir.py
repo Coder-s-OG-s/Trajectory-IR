@@ -400,6 +400,8 @@ def export_tir(
 
     artifacts = list(artifacts or [])
     artifact_bytes = dict(artifact_bytes or {})
+    if len(artifacts) > MAX_ARTIFACTS:
+        raise TirLimitError(f"too many artifacts: {len(artifacts)} > {MAX_ARTIFACTS}")
     if mode == "fat":
         for ref in artifacts:
             data = artifact_bytes.get(ref.content_hash)
@@ -409,8 +411,6 @@ def export_tir(
                 raise TirError(f"artifact bytes do not match content_hash={ref.content_hash}")
             if len(data) > MAX_UNCOMPRESSED_ENTRY_BYTES:
                 raise TirLimitError(f"artifact {ref.content_hash} exceeds size limit")
-        if len(artifacts) > MAX_ARTIFACTS:
-            raise TirLimitError(f"too many artifacts: {len(artifacts)} > {MAX_ARTIFACTS}")
     else:
         artifact_bytes = {}
 
@@ -429,6 +429,12 @@ def export_tir(
         )
 
     seals = _seals_from_nodes(nodes)
+    # load_tir rejects packages over these limits, so refuse here instead of
+    # writing one that cannot be read back.
+    if len(nodes) > MAX_NODES:
+        raise TirLimitError(f"too many nodes to export: {len(nodes)} > {MAX_NODES}")
+    if len(seals) > MAX_SEALS:
+        raise TirLimitError(f"too many seals to export: {len(seals)} > {MAX_SEALS}")
     manifest = {
         "package_format": PACKAGE_FORMAT_VERSION,
         "trajectory_id": trajectory_id,
@@ -457,28 +463,73 @@ def export_tir(
     if not dest_path.name.endswith(".tir"):
         dest_path = dest_path.with_name(dest_path.name + ".tir")
 
+    member_count = 5 + (len(artifact_bytes) if mode == "fat" else 0)
+    entry_count = member_count + (1 if sign_key is not None else 0)
+    if entry_count > MAX_ZIP_ENTRIES:
+        raise TirLimitError(f"too many zip entries to export: {entry_count} > {MAX_ZIP_ENTRIES}")
+
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{dest_path.name}.", dir=str(dest_path.parent))
     published = False
-    member_count = 5 + (len(artifact_bytes) if mode == "fat" else 0)
+    total = 0
+
+    def _account(name: str, size: int) -> None:
+        nonlocal total
+        if size > MAX_UNCOMPRESSED_ENTRY_BYTES:
+            raise TirLimitError(
+                f"{name} would be over {MAX_UNCOMPRESSED_ENTRY_BYTES} bytes, "
+                "the most a reader accepts per member; "
+                "the trajectory is too large for one package"
+            )
+        if total + size > MAX_TOTAL_UNCOMPRESSED_BYTES:
+            raise TirLimitError(
+                f"package would be over {MAX_TOTAL_UNCOMPRESSED_BYTES} bytes "
+                "uncompressed, the most a reader accepts"
+            )
+        total += size
+
+    def _write_member(zf: zipfile.ZipFile, name: str, body: bytes) -> None:
+        _account(name, len(body))
+        zf.writestr(name, body)
+
     try:
         with os.fdopen(fd, "wb") as raw:
             with zipfile.ZipFile(raw, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                zf.writestr("manifest.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-                zf.writestr("COMPAT.json", json.dumps(COMPAT, indent=2, sort_keys=True) + "\n")
-                zf.writestr("seals.json", json.dumps(seals, indent=2, sort_keys=True) + "\n")
-                zf.writestr(
-                    "artifacts-manifest.json",
-                    json.dumps(artifacts_manifest, indent=2, sort_keys=True) + "\n",
+                _write_member(
+                    zf,
+                    "manifest.json",
+                    (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"),
                 )
+                _write_member(
+                    zf,
+                    "COMPAT.json",
+                    (json.dumps(COMPAT, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+                )
+                _write_member(
+                    zf,
+                    "seals.json",
+                    (json.dumps(seals, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+                )
+                _write_member(
+                    zf,
+                    "artifacts-manifest.json",
+                    (json.dumps(artifacts_manifest, indent=2, sort_keys=True) + "\n").encode(
+                        "utf-8"
+                    ),
+                )
+                nodes_size = 0
                 with zf.open("nodes.ndjson", "w", force_zip64=True) as member:
                     for n in nodes:
-                        member.write(json.dumps(n, sort_keys=True).encode("utf-8"))
-                        member.write(b"\n")
+                        line = json.dumps(n, sort_keys=True).encode("utf-8") + b"\n"
+                        nodes_size += len(line)
+                        if nodes_size > MAX_UNCOMPRESSED_ENTRY_BYTES:
+                            _account("nodes.ndjson", nodes_size)
+                        member.write(line)
+                _account("nodes.ndjson", nodes_size)
                 if mode == "fat":
                     for h, data in artifact_bytes.items():
                         shard = h[:2]
-                        zf.writestr(f"artifacts/cas/{shard}/{h}", data)
+                        _write_member(zf, f"artifacts/cas/{shard}/{h}", data)
             raw.flush()
             os.fsync(raw.fileno())
         # mkstemp is 0600; match Go export mode 0644 before install.
