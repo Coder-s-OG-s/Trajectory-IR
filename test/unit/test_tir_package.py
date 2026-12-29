@@ -531,6 +531,7 @@ def test_export_appends_tir_suffix(sample_log: NodeLog, tmp_path: Path) -> None:
     assert hidden == tmp_path / ".tir"
     assert hidden.is_file()
 
+
 @pytest.mark.parametrize(
     "trailing_newline",
     [True, False],
