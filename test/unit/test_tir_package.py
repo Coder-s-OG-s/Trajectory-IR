@@ -530,3 +530,52 @@ def test_export_appends_tir_suffix(sample_log: NodeLog, tmp_path: Path) -> None:
     hidden = export_tir(sample_log, "t-export", tmp_path / ".tir", mode="thin")
     assert hidden == tmp_path / ".tir"
     assert hidden.is_file()
+
+
+@pytest.mark.parametrize(
+    "trailing_newline",
+    [True, False],
+    ids=["with-trailing-newline", "without-trailing-newline"],
+)
+def test_load_tir_preserves_raw_nel(
+    sample_log: NodeLog, tmp_path: Path, trailing_newline: bool
+) -> None:
+    value = "a\u0085b"
+    sample_log.append(
+        "THOUGHT",
+        2,
+        {"text": value},
+        trajectory_id="t-export",
+        tenant_id="demo",
+        seq=5,
+    )
+    out = tmp_path / "run.tir"
+    export_tir(sample_log, "t-export", out, mode="thin")
+    raw = tmp_path / "raw_nel.tir"
+
+    with zipfile.ZipFile(out) as zin, zipfile.ZipFile(raw, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "nodes.ndjson":
+                # Preserve the payload, but encode NEL as raw UTF-8.
+                data = data.replace(b"\\u0085", b"\xc2\x85").rstrip(b"\n")
+                if trailing_newline:
+                    data += b"\n"
+                assert b"\xc2\x85" in data
+            zout.writestr(item, data)
+
+    pkg = load_tir(raw)
+    assert len(pkg.nodes) == 6
+    thought = next(n for n in pkg.nodes if n["kind"] == "THOUGHT")
+    assert thought["payload"]["text"] == value
+
+
+def test_python_loads_go_generated_tir_with_raw_nel() -> None:
+    path = Path(__file__).resolve().parents[2] / "testdata" / "go_nel.tir"
+    with zipfile.ZipFile(path) as zf:
+        assert b"\xc2\x85" in zf.read("nodes.ndjson")
+
+    pkg = load_tir(path)
+    assert len(pkg.nodes) == 5
+    call = next(n for n in pkg.nodes if n["kind"] == "TOOL_CALL")
+    assert call["payload"]["args"]["file_path"] == "a\u0085b"
