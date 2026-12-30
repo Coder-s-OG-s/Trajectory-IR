@@ -678,7 +678,7 @@ def _load_tir_impl(
         nodes_raw = read_text("nodes.ndjson")
         number = 0
         nodes: list[dict[str, Any]] = []
-        for line in nodes_raw.splitlines():
+        for line in nodes_raw.split("\n"):
             line = line.strip()
             number += 1
             if not line:
