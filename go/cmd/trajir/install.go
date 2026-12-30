@@ -26,6 +26,10 @@ func cmdInstall(args []string, c cliIO) int {
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(c.stderr, "trajir install: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
 	if *target == "" {
 		wd, err := os.Getwd()
 		if err != nil {
