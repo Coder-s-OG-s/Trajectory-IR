@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -47,11 +48,27 @@ func OpenStore(root string) (*Store, error) {
 
 func (s *Store) Root() string { return s.root }
 
-func (s *Store) pathFor(trajectoryID string) (string, error) {
+func trajectoryFileName(trajectoryID string) (string, error) {
 	if err := validateTrajectoryID(trajectoryID); err != nil {
 		return "", err
 	}
-	return filepath.Join(s.root, trajectoriesDir, trajectoryID+".ndjson"), nil
+	name := trajectoryID + ".ndjson"
+	if !filepath.IsLocal(name) {
+		return "", fmt.Errorf("%w: trajectory_id must name a local file", ErrInvalidEvent)
+	}
+	return name, nil
+}
+
+// Open the configured data root, then confine event-file operations to its
+// trajectories directory. Root methods reject symlinks that escape that root
+// even if a path is replaced during resolution.
+func (s *Store) openTrajectoryDir() (*os.Root, error) {
+	root, err := os.OpenRoot(s.root)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.OpenRoot(trajectoriesDir)
 }
 
 // Append validates and appends one event. Creates the trajectory file if needed.
@@ -64,7 +81,7 @@ func (s *Store) Append(e Event) error {
 	if err != nil {
 		return fmt.Errorf("console: marshal event: %w", err)
 	}
-	path, err := s.pathFor(e.TrajectoryID)
+	name, err := trajectoryFileName(e.TrajectoryID)
 	if err != nil {
 		return err
 	}
@@ -72,21 +89,26 @@ func (s *Store) Append(e Event) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, defaultFilePerm)
+	dir, err := s.openTrajectoryDir()
 	if err != nil {
-		return fmt.Errorf("console: open %s: %w", path, err)
+		return fmt.Errorf("console: open trajectories directory: %w", err)
+	}
+	defer dir.Close()
+	f, err := dir.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_RDWR, defaultFilePerm)
+	if err != nil {
+		return fmt.Errorf("console: open %s: %w", name, err)
 	}
 	defer f.Close()
 	// A prior interrupted write may not have left a newline. Keep the original
 	// bytes and separate the next event under the same append lock.
 	info, err := f.Stat()
 	if err != nil {
-		return fmt.Errorf("console: stat %s: %w", path, err)
+		return fmt.Errorf("console: stat %s: %w", name, err)
 	}
 	if info.Size() > 0 {
 		var last [1]byte
 		if _, err := f.ReadAt(last[:], info.Size()-1); err != nil {
-			return fmt.Errorf("console: read last byte of %s: %w", path, err)
+			return fmt.Errorf("console: read last byte of %s: %w", name, err)
 		}
 		if last[0] != '\n' {
 			line = append([]byte{'\n'}, line...)
@@ -100,10 +122,14 @@ func (s *Store) Append(e Event) error {
 
 // ListTrajectories returns trajectory ids that have at least one event, sorted.
 func (s *Store) ListTrajectories() ([]string, error) {
-	dir := filepath.Join(s.root, trajectoriesDir)
 	s.mu.RLock()
-	entries, err := os.ReadDir(dir)
-	s.mu.RUnlock()
+	defer s.mu.RUnlock()
+	dir, err := s.openTrajectoryDir()
+	if err != nil {
+		return nil, fmt.Errorf("console: list: %w", err)
+	}
+	defer dir.Close()
+	entries, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
 		return nil, fmt.Errorf("console: list: %w", err)
 	}
@@ -140,18 +166,23 @@ func (s *Store) ReadEvents(trajectoryID string) ([]Event, error) {
 }
 
 func (s *Store) readEventFile(trajectoryID string) ([]byte, error) {
-	path, err := s.pathFor(trajectoryID)
+	name, err := trajectoryFileName(trajectoryID)
 	if err != nil {
 		return nil, err
 	}
 	s.mu.RLock()
-	raw, err := os.ReadFile(path)
-	s.mu.RUnlock()
+	defer s.mu.RUnlock()
+	dir, err := s.openTrajectoryDir()
+	if err != nil {
+		return nil, fmt.Errorf("console: open trajectories directory: %w", err)
+	}
+	defer dir.Close()
+	raw, err := dir.ReadFile(name)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("%w: %s", ErrNotFound, trajectoryID)
 		}
-		return nil, fmt.Errorf("console: read %s: %w", path, err)
+		return nil, fmt.Errorf("console: read %s: %w", name, err)
 	}
 	return raw, nil
 }
