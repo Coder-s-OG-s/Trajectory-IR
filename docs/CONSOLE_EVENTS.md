@@ -256,7 +256,8 @@ recompute `estimated_tokens`.
 | `projection_hits` | Sum of `context.projected` counts |
 | `trajectory_count` | Number of trajectory files |
 | `trajectories_with_savings` | How many trajectories contributed a non-null lifetime avoided figure |
-| `by_trajectory[]` | Per-id copies of lifetime avoided, latest avoided, and projection hits, sorted by id |
+| `skipped_lines` | Count of malformed or oversized NDJSON lines excluded from these observational totals |
+| `by_trajectory[]` | Per-id copies of lifetime avoided, latest avoided, projection hits, and `skipped_lines`, sorted by id |
 
 Re-projecting the same step counts again in the lifetime sum. That matches
 §3.3. This is still `ceil(char_len / 4)`, not a provider invoice.
@@ -264,6 +265,14 @@ Re-projecting the same step counts again in the lifetime sum. That matches
 `GET /v1/dashboard` returns the same savings object plus `runs[]` cards
 (event counts, last timestamp, lock failures, lifetime avoided). The home
 UI copies these fields. It does not recompute estimates.
+
+The cross-run dashboard, savings and About rollups continue past malformed
+or oversized (Scanner's 4 MiB limit) lines, ignoring blank lines. Each run
+card reports `skipped_lines` and About reports the total. Event counts and
+estimates cover readable observations only. The individual run `/events`
+and `/summary` reads remain strict and return a file-specific error; no
+NDJSON data is silently repaired or treated as a durable log. An append to
+an existing file without a final newline first separates the new observation.
 
 ---
 

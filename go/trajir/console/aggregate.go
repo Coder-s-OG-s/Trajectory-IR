@@ -10,10 +10,11 @@ type Summary struct {
 	TrajectoryID string `json:"trajectory_id"`
 	// Runtime is the host that recorded the run (claude-code, codex, ...),
 	// taken from node and seal events. Export and verify do not relabel it.
-	Runtime    string `json:"runtime,omitempty"`
-	EventCount int    `json:"event_count"`
-	NodeCount  int    `json:"node_count"`
-	LastTS     string `json:"last_ts,omitempty"`
+	Runtime      string `json:"runtime,omitempty"`
+	EventCount   int    `json:"event_count"`
+	skippedLines int    // only populated by cross-run recovery
+	NodeCount    int    `json:"node_count"`
+	LastTS       string `json:"last_ts,omitempty"`
 
 	SealCreatedCount int `json:"seal_created_count"`
 	SealVerifiedOK   int `json:"seal_verified_ok"`

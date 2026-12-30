@@ -9,6 +9,7 @@ type SavingsView struct {
 	LatestTokensAvoidedEstimated *int         `json:"latest_tokens_avoided_estimated"`
 	ProjectionHits               int          `json:"projection_hits"`
 	TrajectoryCount              int          `json:"trajectory_count"`
+	SkippedLines                 int          `json:"skipped_lines"`
 	TrajectoriesWithSavings      int          `json:"trajectories_with_savings"`
 	ByTrajectory                 []SavingsRow `json:"by_trajectory"`
 }
@@ -19,6 +20,7 @@ type SavingsRow struct {
 	TokensAvoidedEstimated       *int   `json:"tokens_avoided_estimated"`
 	LatestTokensAvoidedEstimated *int   `json:"latest_tokens_avoided_estimated"`
 	ProjectionHits               int    `json:"projection_hits"`
+	SkippedLines                 int    `json:"skipped_lines"`
 }
 
 // Savings sums economy lifetime avoided across every trajectory on disk.
@@ -37,11 +39,14 @@ func (s *Store) summarizeAll() ([]Summary, error) {
 	}
 	out := make([]Summary, 0, len(ids))
 	for _, id := range ids {
-		events, err := s.ReadEvents(id)
+		raw, err := s.readEventFile(id)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Summarize(id, events))
+		events, skipped := recoverNDJSON(raw)
+		sum := Summarize(id, events)
+		sum.skippedLines = skipped
+		out = append(out, sum)
 	}
 	return out, nil
 }
@@ -59,9 +64,11 @@ func savingsFromSummaries(sums []Summary) SavingsView {
 			TokensAvoidedEstimated:       copyInt(sum.Economy.LifetimeTokensAvoidedEstimated),
 			LatestTokensAvoidedEstimated: copyInt(sum.Economy.TokensAvoidedEstimated),
 			ProjectionHits:               sum.Economy.ProjectionHits,
+			SkippedLines:                 sum.skippedLines,
 		}
 		view.ByTrajectory = append(view.ByTrajectory, row)
 		hits += sum.Economy.ProjectionHits
+		view.SkippedLines += row.SkippedLines
 		if row.TokensAvoidedEstimated != nil {
 			life += *row.TokensAvoidedEstimated
 			sawLife = true

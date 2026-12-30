@@ -131,8 +131,15 @@ func TestSavingsHTTPBrokenFile(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/savings", nil)
 	rr := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rr, req)
-	if rr.Code != http.StatusBadRequest && rr.Code != http.StatusInternalServerError {
+	if rr.Code != http.StatusOK {
 		t.Fatalf("broken file status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var got SavingsView
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.SkippedLines != 1 || got.TrajectoryCount != 1 || len(got.ByTrajectory) != 1 || got.ByTrajectory[0].SkippedLines != 1 || got.TokensAvoidedEstimated != nil {
+		t.Fatalf("partial savings %+v", got)
 	}
 }
 

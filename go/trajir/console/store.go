@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	envDataDir      = "TRAJIR_CONSOLE_DATA"
-	trajectoriesDir = "trajectories"
-	defaultFilePerm = 0o644
-	defaultDirPerm  = 0o755
+	envDataDir        = "TRAJIR_CONSOLE_DATA"
+	trajectoriesDir   = "trajectories"
+	defaultFilePerm   = 0o644
+	defaultDirPerm    = 0o755
+	maxEventLineBytes = 4 << 20
 )
 
 // Store is an append-only NDJSON event store keyed by trajectory id.
@@ -71,11 +72,26 @@ func (s *Store) Append(e Event) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, defaultFilePerm)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, defaultFilePerm)
 	if err != nil {
 		return fmt.Errorf("console: open %s: %w", path, err)
 	}
 	defer f.Close()
+	// A prior interrupted write may not have left a newline. Keep the original
+	// bytes and separate the next event under the same append lock.
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("console: stat %s: %w", path, err)
+	}
+	if info.Size() > 0 {
+		var last [1]byte
+		if _, err := f.ReadAt(last[:], info.Size()-1); err != nil {
+			return fmt.Errorf("console: read last byte of %s: %w", path, err)
+		}
+		if last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
+	}
 	if _, err := f.Write(append(line, '\n')); err != nil {
 		return fmt.Errorf("console: write: %w", err)
 	}
@@ -112,6 +128,18 @@ func (s *Store) ListTrajectories() ([]string, error) {
 
 // ReadEvents returns events for a trajectory in file order (append order).
 func (s *Store) ReadEvents(trajectoryID string) ([]Event, error) {
+	raw, err := s.readEventFile(trajectoryID)
+	if err != nil {
+		return nil, err
+	}
+	events, err := parseNDJSON(raw)
+	if err != nil {
+		return nil, fmt.Errorf("console: %s.ndjson: %w", trajectoryID, err)
+	}
+	return events, nil
+}
+
+func (s *Store) readEventFile(trajectoryID string) ([]byte, error) {
 	path, err := s.pathFor(trajectoryID)
 	if err != nil {
 		return nil, err
@@ -125,14 +153,14 @@ func (s *Store) ReadEvents(trajectoryID string) ([]Event, error) {
 		}
 		return nil, fmt.Errorf("console: read %s: %w", path, err)
 	}
-	return parseNDJSON(raw)
+	return raw, nil
 }
 
 func parseNDJSON(raw []byte) ([]Event, error) {
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	// Events can be large; allow up to 4 MiB per line.
 	buf := make([]byte, 0, 64*1024)
-	sc.Buffer(buf, 4<<20)
+	sc.Buffer(buf, maxEventLineBytes)
 
 	var out []Event
 	lineNo := 0
@@ -152,4 +180,31 @@ func parseNDJSON(raw []byte) ([]Event, error) {
 		return nil, fmt.Errorf("console: scan: %w", err)
 	}
 	return out, nil
+}
+
+// recoverNDJSON is only for cross-run observational rollups. Splitting the
+// existing file bytes at newline boundaries lets us skip one oversized line
+// without a Scanner stopping at its token limit. Strict reads still use
+// parseNDJSON. No file contents are rewritten, and empty lines are ignored.
+func recoverNDJSON(raw []byte) (events []Event, skipped int) {
+	for len(raw) > 0 {
+		var line []byte
+		line, raw, _ = bytes.Cut(raw, []byte{'\n'})
+		// Match Scanner's limit, including the room needed for the delimiter.
+		if len(line) >= maxEventLineBytes {
+			skipped++
+			continue
+		}
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		e, err := ParseEvent(line)
+		if err != nil {
+			skipped++
+			continue
+		}
+		events = append(events, e)
+	}
+	return events, skipped
 }
