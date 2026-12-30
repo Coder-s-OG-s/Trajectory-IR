@@ -30,7 +30,7 @@ SECRET_VALUE_RE = re.compile(
     r"|xox[baprs]-[A-Za-z0-9-]{10,}"  # Slack token
     r"|AIza[0-9A-Za-z\-_]{35}"  # GCP API key
     r"|-----BEGIN[ A-Z]*PRIVATE KEY-----"  # PEM private key block
-    r"|trajir-private-key:[0-9a-fA-F]{128}"  # trajir keygen private key
+    r"|trajir-private-key:[0-9a-fA-F]{16,}"  # trajir keygen private key, whole or cut
     r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"  # JWT
     r"|[a-zA-Z][a-zA-Z0-9+.-]*://[^:@\s]*:[^@\s]+@)"  # credential URI (scheme://user:pass@ or scheme://:pass@)
 )

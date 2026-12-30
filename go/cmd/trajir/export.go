@@ -122,7 +122,12 @@ func cmdExport(args []string, c cliIO) int {
 	if dest == "" {
 		dest = *traj + ".tir"
 	}
-	if signPriv != nil && sameFile(dest, *signKey) {
+	// tir.Export appends .tir when it is missing, so check that path too.
+	written := dest
+	if filepath.Ext(written) != ".tir" {
+		written += ".tir"
+	}
+	if signPriv != nil && (sameFile(dest, *signKey) || sameFile(written, *signKey)) {
 		fmt.Fprintf(c.stderr, "trajir export: output %s is the --sign-key file; refusing to overwrite it\n", dest)
 		return 2
 	}

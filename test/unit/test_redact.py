@@ -104,3 +104,12 @@ def test_redact_value_trajir_private_key():
     assert redact_payload("TOOL_RESULT", {"output": key})["output"] == REDACTED
     assert redact_value("output", "trajir-private-key:<hex>") == "trajir-private-key:<hex>"
     assert redact_value("output", "0a" * 32) == "0a" * 32
+
+
+def test_redact_value_partial_trajir_private_key():
+    # The first 64 hex digits are the seed, which is enough to rebuild the key.
+    prefix = "trajir-private-key:"
+    assert redact_value("output", prefix + "0a" * 32) == REDACTED
+    assert redact_value("output", prefix + "0a" * 50 + "0") == REDACTED
+    assert redact_value("output", prefix + "0a" * 40 + "\n" + "0a" * 24) == REDACTED
+    assert redact_value("output", prefix + "0a" * 8) == REDACTED

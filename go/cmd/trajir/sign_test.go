@@ -659,6 +659,25 @@ func TestSignRejectsOutputOverKeyFile(t *testing.T) {
 	}
 }
 
+// tir.Export appends .tir to -o, so "-o release" writes release.tir.
+func TestExportRejectsKeyFileNamedLikeOutput(t *testing.T) {
+	h, traj := recordedRun(t)
+	privPath, _, _ := genKeys(t, h, h.project, "signer")
+	before := readTestFile(t, privPath)
+	key := filepath.Join(h.project, "release.tir")
+	if err := os.Rename(privPath, key); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := h.run("", "export", "--project", h.project, "--host", "claude", "--trajectory", traj,
+		"--sign-key", key, "-o", filepath.Join(h.project, "release"))
+	if code != 2 || !strings.Contains(errOut, "is the --sign-key file") {
+		t.Errorf("exit %d stderr %q", code, errOut)
+	}
+	if readTestFile(t, key) != before {
+		t.Fatal("the key file was changed")
+	}
+}
+
 func TestSignRejectsInvalidPackages(t *testing.T) {
 	h, traj := recordedRun(t)
 	privPath, _, _ := genKeys(t, h, h.project, "signer")

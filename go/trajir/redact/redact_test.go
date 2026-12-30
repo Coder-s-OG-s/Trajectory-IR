@@ -180,3 +180,19 @@ func TestRedactProjectionContext(t *testing.T) {
 		t.Fatalf("thought=%v", tp)
 	}
 }
+
+// The first 64 hex digits are the Ed25519 seed, which is enough to rebuild
+// the key, so a cut or wrapped key must be redacted too.
+func TestRedactValuePartialTrajirPrivateKey(t *testing.T) {
+	const prefix = "trajir-private-key:"
+	for _, v := range []string{
+		prefix + strings.Repeat("0a", 32),
+		prefix + strings.Repeat("0a", 50) + "0",
+		prefix + strings.Repeat("0a", 40) + "\n" + strings.Repeat("0a", 24),
+		prefix + strings.Repeat("0a", 8),
+	} {
+		if got := redact.RedactValue("output", v); got != redact.Redacted {
+			t.Fatalf("%q => %#v", v, got)
+		}
+	}
+}
