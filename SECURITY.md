@@ -17,9 +17,7 @@ remain available; see the support table below for their security support status.
 | Version | Supported          | Notes |
 | ------- | ------------------ | ----- |
 | v0.4.x  | :white_check_mark: | Current (Go primary, Python reference) |
-| v0.2.x  | :warning:          | Security fixes only if maintainers agree; prefer upgrade |
-| v0.1.x  | :warning:          | Security fixes only if maintainers agree; prefer upgrade |
-| < v0.1  | :x:                | Historical prototypes |
+| v0.3.x  | :warning:          | Security fixes only if maintainers agree; prefer upgrade |
 
 ## 2. Reporting a Vulnerability
 
