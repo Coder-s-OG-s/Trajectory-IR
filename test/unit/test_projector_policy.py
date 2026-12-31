@@ -29,8 +29,8 @@ def _node(nid: str, kind: str, payload: dict, *, seq: int = 0) -> dict:
 def test_load_yaml_subset(tmp_path: Path) -> None:
     p = tmp_path / "policy.yaml"
     p.write_text(
-        "default_budget: 1000\n"
-        "always_include_kinds:\n"
+        "default_budget: 1000    # budget\n"
+        "always_include_kinds:  # kinds to keep\n"
         "  - CONSTRAINT\n"
         "  - DECISION\n"
         "size_metric: rfc8785_bytes\n",

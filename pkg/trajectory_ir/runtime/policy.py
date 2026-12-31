@@ -102,9 +102,9 @@ def _parse_scalar(raw: str) -> Any:
         if end == -1:
             return s
         start = end + 1
-    comment = re.search(r"\s+#", s[start:])
+    comment = re.search(r"\s#", s[start:])
     if comment:
-        s = s[: start + comment.start()]
+        s = s[: start + comment.start()].rstrip()
     if not s or s in {"null", "Null", "NULL", "~"}:
         return None
     if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
@@ -134,7 +134,7 @@ def _load_simple_yaml(text: str) -> dict[str, Any]:
         key, _, rest = stripped.partition(":")
         key = key.strip()
         rest = rest.strip()
-        if rest:
+        if rest and not rest.startswith("#"):
             data[key] = _parse_scalar(rest)
             continue
         # block list
