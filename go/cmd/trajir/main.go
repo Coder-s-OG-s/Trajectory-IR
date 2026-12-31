@@ -8,6 +8,8 @@
 //	runs     list recorded sessions
 //	export   export one session as a .tir package
 //	verify   offline evidence checks for a .tir package
+//	sign     sign an existing .tir package
+//	keygen   generate an Ed25519 signing keypair
 //	console  serve the dashboard
 //	mcp      run the MCP server on stdio
 //	version  print the version
@@ -60,6 +62,10 @@ func run(args []string, c cliIO) int {
 		return cmdExport(args[1:], c)
 	case "verify":
 		return cmdVerify(args[1:], c)
+	case "sign":
+		return cmdSign(args[1:], c)
+	case "keygen":
+		return cmdKeygen(args[1:], c)
 	case "console":
 		return cmdConsole(args[1:], c)
 	case "mcp":
@@ -87,6 +93,8 @@ commands:
   runs     list recorded agent sessions in a project
   export   export one session as a .tir package
   verify   audit a .tir package (hash, seal-before-execute, open-world, signature)
+  sign     sign an existing .tir package with an Ed25519 private key
+  keygen   generate an Ed25519 signing keypair for sign, export and verify
   console  serve the dashboard on 127.0.0.1:8787
   mcp      run the Trajectory IR MCP server on stdio
   version  print the version

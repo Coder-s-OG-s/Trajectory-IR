@@ -54,6 +54,27 @@ func TestRedactValueMatchesPythonSecretShapes(t *testing.T) {
 	}
 }
 
+func TestRedactValueTrajirPrivateKey(t *testing.T) {
+	key := "trajir-private-key:" + strings.Repeat("0a", 64)
+	for _, v := range []string{
+		key,
+		"trajir-private-key:" + strings.Repeat("0A", 64),
+		"cat rel.key => " + key + "\n",
+	} {
+		if got := redact.RedactValue("output", v); got != redact.Redacted {
+			t.Fatalf("%q => %#v", v, got)
+		}
+	}
+	for _, v := range []string{
+		"trajir-private-key:<hex>",
+		strings.Repeat("0a", 32),
+	} {
+		if got := redact.RedactValue("output", v); got != v {
+			t.Fatalf("%q => %#v", v, got)
+		}
+	}
+}
+
 func TestRedactValueListRedactsSecretShapedStrings(t *testing.T) {
 	out := redact.RedactValue("notes", []any{"benign", "AKIAABCDEFGHIJKLMNOP"})
 	list := out.([]any)
@@ -157,5 +178,21 @@ func TestRedactProjectionContext(t *testing.T) {
 	tp := byID["th1"]["payload"].(map[string]any)
 	if tp["redacted"] != true {
 		t.Fatalf("thought=%v", tp)
+	}
+}
+
+// The first 64 hex digits are the Ed25519 seed, which is enough to rebuild
+// the key, so a cut or wrapped key must be redacted too.
+func TestRedactValuePartialTrajirPrivateKey(t *testing.T) {
+	const prefix = "trajir-private-key:"
+	for _, v := range []string{
+		prefix + strings.Repeat("0a", 32),
+		prefix + strings.Repeat("0a", 50) + "0",
+		prefix + strings.Repeat("0a", 40) + "\n" + strings.Repeat("0a", 24),
+		prefix + strings.Repeat("0a", 8),
+	} {
+		if got := redact.RedactValue("output", v); got != redact.Redacted {
+			t.Fatalf("%q => %#v", v, got)
+		}
 	}
 }

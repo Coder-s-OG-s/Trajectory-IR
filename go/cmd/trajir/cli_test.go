@@ -339,7 +339,7 @@ func TestVersionAndHelp(t *testing.T) {
 		t.Fatalf("version %q", out)
 	}
 	_, _, errOut := h.run("", "help")
-	for _, cmd := range []string{"hook", "record", "export", "runs", "console", "mcp", "install", "verify"} {
+	for _, cmd := range []string{"hook", "record", "export", "runs", "console", "mcp", "install", "verify", "sign", "keygen"} {
 		if !strings.Contains(errOut, cmd) {
 			t.Fatalf("help misses %s: %q", cmd, errOut)
 		}
