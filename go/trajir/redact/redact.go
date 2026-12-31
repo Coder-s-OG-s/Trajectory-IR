@@ -21,6 +21,7 @@ var (
 			`|xox[baprs]-[A-Za-z0-9-]{10,}` +
 			`|AIza[0-9A-Za-z_-]{35}` +
 			`|-----BEGIN[ A-Z]*PRIVATE KEY-----` +
+			`|trajir-private-key:[0-9a-fA-F]{16,}` +
 			`|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}` +
 			`|[a-zA-Z][a-zA-Z0-9+.-]*://[^:@\s]*:[^@\s]+@`,
 	)
