@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import lzma
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -11,11 +13,13 @@ import pytest
 from trajectory_ir.package import (
     ArtifactRef,
     TirError,
+    TirSignatureError,
     TirVerificationError,
     export_tir,
     import_tir,
     load_tir,
     load_tir_unverified,
+    verify_package,
 )
 from trajectory_ir.runtime.log import NodeLog, SlotConflictError
 from trajectory_ir.runtime.nodes import payload_hash
@@ -85,19 +89,80 @@ def test_load_tir_invalid_archive(tmp_path: Path) -> None:
     assert isinstance(error.value.__cause__, zipfile.BadZipFile)
 
 
-def test_load_tir_corrupt_compressed_member(sample_log: NodeLog, tmp_path: Path) -> None:
-    path = export_tir(sample_log, "t-export", tmp_path / "compressed.tir")
+@pytest.mark.parametrize(
+    ("offset", "replacement", "cause"),
+    [
+        (8, 1, RuntimeError),  # encrypted member
+        (10, 255, NotImplementedError),  # unsupported compression
+        (6, 255, NotImplementedError),  # unsupported ZIP version
+        (46, 255, UnicodeDecodeError),  # invalid UTF-8 filename
+    ],
+)
+def test_load_tir_bad_zip_header(
+    sample_log: NodeLog, tmp_path: Path, offset: int, replacement: int, cause: type[Exception]
+) -> None:
+    path = export_tir(sample_log, "t-export", tmp_path / "header.tir")
+    data = bytearray(path.read_bytes())
+    header = data.index(b"PK\x01\x02")  # first central directory entry
+    if cause is UnicodeDecodeError:
+        data[header + 9] |= 0x08  # UTF-8 filename flag
+    data[header + offset] = replacement
+    path.write_bytes(data)
+    with pytest.raises(TirError) as error:
+        load_tir(path)
+    assert isinstance(error.value.__cause__, cause)
+
+
+_COMPRESSION_CASES = [
+    (zipfile.ZIP_DEFLATED, zlib.error),
+    (zipfile.ZIP_BZIP2, OSError),
+    (zipfile.ZIP_LZMA, lzma.LZMAError),
+]
+
+
+def _damage_compressed_member(path: Path, name: str) -> None:
     with zipfile.ZipFile(path) as archive:
-        member = archive.getinfo("manifest.json")
-        assert member.compress_type == zipfile.ZIP_DEFLATED
+        member = archive.getinfo(name)
     with path.open("r+b") as stream:
-        # Skip the local header, filename and extra fields. Block type 3 is reserved.
+        # Skip the local header, filename and extra fields.
         stream.seek(member.header_offset + 26)
         name_len = int.from_bytes(stream.read(2), "little")
         extra_len = int.from_bytes(stream.read(2), "little")
         stream.seek(name_len + extra_len, 1)
-        stream.write(b"\x07")
-    with pytest.raises(TirError, match=r"manifest\.json"):
+        if member.compress_type == zipfile.ZIP_LZMA:
+            stream.seek(4, 1)  # Skip ZIP's LZMA version and properties length.
+            stream.write(b"\xff")  # Invalid LZMA properties.
+        else:
+            stream.write(b"\x07")  # Reserved DEFLATE block type or invalid BZIP2 magic.
+
+
+@pytest.mark.parametrize(("compression", "cause"), _COMPRESSION_CASES)
+def test_load_tir_corrupt_compressed_member(
+    sample_log: NodeLog, tmp_path: Path, compression: int, cause: type[Exception]
+) -> None:
+    good = export_tir(sample_log, "t-export", tmp_path / "good.tir")
+    path = tmp_path / "compressed.tir"
+    with zipfile.ZipFile(good) as src, zipfile.ZipFile(path, "w", compression=compression) as dst:
+        for name in src.namelist():
+            dst.writestr(name, src.read(name))
+    _damage_compressed_member(path, "manifest.json")
+    with pytest.raises(TirVerificationError, match=r"manifest\.json") as error:
+        load_tir(path)
+    assert isinstance(error.value.__cause__, cause)
+
+
+@pytest.mark.parametrize(("compression", "cause"), _COMPRESSION_CASES)
+def test_corrupt_signature_member(
+    sample_log: NodeLog, tmp_path: Path, compression: int, cause: type[Exception]
+) -> None:
+    path = export_tir(sample_log, "t-export", tmp_path / "signed.tir")
+    with zipfile.ZipFile(path, "a", compression=compression) as archive:
+        archive.writestr("SIGNATURE", b"{}")
+    _damage_compressed_member(path, "SIGNATURE")
+    with pytest.raises(TirSignatureError, match="SIGNATURE") as error:
+        verify_package(path)
+    assert isinstance(error.value.__cause__, cause)
+    with pytest.raises(TirVerificationError, match="SIGNATURE"):
         load_tir(path)
 
 

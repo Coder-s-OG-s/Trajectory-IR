@@ -23,6 +23,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import lzma
 import os
 import stat
 import tempfile
@@ -66,6 +67,16 @@ MAX_TOTAL_UNCOMPRESSED_BYTES = 128 * 1024 * 1024  # 128 MiB total
 MAX_NODES = 100_000
 MAX_SEALS = 100_000
 MAX_ARTIFACTS = 10_000
+
+_ZIP_MEMBER_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    RuntimeError,  # encrypted entries and unsupported compression (NotImplementedError)
+    ValueError,
+    OSError,
+)
 
 _REQUIRED_MEMBERS = frozenset(
     {
@@ -245,7 +256,7 @@ def _read_zip_member(zf: zipfile.ZipFile, name: str, *, budget: list[int]) -> by
         with zf.open(name) as fp:
             # Read exactly the active limit + 1 byte to detect overrun
             data = fp.read(limit + 1)
-    except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+    except _ZIP_MEMBER_ERRORS as exc:
         raise TirVerificationError(f"{name}: corrupt ZIP member: {exc}") from exc
     if len(data) > MAX_UNCOMPRESSED_ENTRY_BYTES:
         raise TirLimitError(f"zip member {name!r} expanded beyond per-entry limit")
@@ -614,7 +625,7 @@ def _open_tir_archive(path: Path) -> zipfile.ZipFile:
         raise TirError(f"not a regular file: {path}")
     try:
         return zipfile.ZipFile(path, "r")
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError) as exc:
         raise TirError(f"{path}: invalid ZIP archive: {exc}") from exc
 
 
