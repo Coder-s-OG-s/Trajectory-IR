@@ -1,5 +1,10 @@
 package console
 
+import (
+	"sort"
+	"time"
+)
+
 // DashboardView is the operator home page: savings plus one card per run.
 type DashboardView struct {
 	Savings SavingsView `json:"savings"`
@@ -35,9 +40,26 @@ func (s *Store) Dashboard() (DashboardView, error) {
 		return DashboardView{}, err
 	}
 	runs := make([]RunCard, 0, len(sums))
+	times := make(map[string]time.Time, len(sums))
 	for _, sum := range sums {
 		runs = append(runs, runCardFrom(sum))
+		if ts, err := time.Parse(time.RFC3339, sum.LastTS); err == nil {
+			times[sum.TrajectoryID] = ts
+		}
 	}
+	// Order the dashboard by the latest event, with missing times last.
+	// Compare instants so offsets and fractional seconds are handled correctly.
+	sort.Slice(runs, func(i, j int) bool {
+		a, aOK := times[runs[i].TrajectoryID]
+		b, bOK := times[runs[j].TrajectoryID]
+		if aOK != bOK {
+			return aOK
+		}
+		if aOK && !a.Equal(b) {
+			return a.After(b)
+		}
+		return runs[i].TrajectoryID < runs[j].TrajectoryID
+	})
 	return DashboardView{
 		Savings: savingsFromSummaries(sums),
 		Runs:    runs,
