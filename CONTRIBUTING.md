@@ -68,8 +68,8 @@ still require a matching `Signed-off-by`.
 
 Defined in `.github/workflows/ci.yml`, grouped into a **fast gate** (no live
 services, aims to stay under ~10 minutes) and a **deep gate** (allowed to run
-slower). Both groups run on every PR; both are meant to be required once
-branch protection is on (see
+slower). Both groups run on every PR. Branch protection is enabled on `main`
+with 12 required status checks (see
 [docs/maintainer-branch-protection.md](docs/maintainer-branch-protection.md)).
 
 Fast gate:
@@ -245,8 +245,5 @@ not public issues.
 Larger, multi-week ideas are in [docs/MENTORSHIP.md](docs/MENTORSHIP.md).
 
 ## 7. Maintainer note
-
-Enable branch protection on `main` as described in
-`docs/maintainer-branch-protection.md` so DCO, Quality, and Go checks are
-required before merge.
-
+Branch protection is enabled on `main`. See
+`docs/maintainer-branch-protection.md` for the required checks and settings.
