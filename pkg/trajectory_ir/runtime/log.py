@@ -388,6 +388,14 @@ class NodeLog:
         limit, offset = _page_bounds(limit, offset)
         return self._list_nodes(trajectory_id, tenant_id=tenant_id, limit=limit, offset=offset)
 
+    def list_step_nodes(
+        self, trajectory_id: str, step_n: int, *, tenant_id: str
+    ) -> list[dict[str, Any]]:
+        """Return one step for one tenant in sequence order."""
+        if not tenant_id:
+            raise ValueError("tenant_id must be a non-empty string")
+        return self._list_nodes(trajectory_id, tenant_id=tenant_id, step_n=step_n)
+
     def list_nodes_all_tenants(self, trajectory_id: str) -> list[dict[str, Any]]:
         """Return stored nodes for a trajectory across all tenants.
 
@@ -404,6 +412,7 @@ class NodeLog:
         tenant_id: str | None,
         limit: int | None = None,
         offset: int = 0,
+        step_n: int | None = None,
     ) -> list[dict[str, Any]]:
         sql = """
             SELECT id, trajectory_id, tenant_id, step_n, seq, kind, payload_json, ts
@@ -414,6 +423,9 @@ class NodeLog:
         if tenant_id is not None:
             sql += " AND tenant_id = ?"
             params.append(tenant_id)
+        if step_n is not None:
+            sql += " AND step_n = ?"
+            params.append(step_n)
         sql += " ORDER BY COALESCE(step_n, -1), seq"
         if limit is not None:
             sql += " LIMIT ? OFFSET ?"

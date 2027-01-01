@@ -506,3 +506,26 @@ def test_http_sink_unresponsive_server_fast():
             emit(sink, {"kind": "node.appended"})
         elapsed = time.perf_counter() - start
     assert elapsed < 6.0
+
+
+def test_tool_console_uses_step_reads(tmp_path, monkeypatch):
+    from trajectory_ir.client.python.trajectory_client import _emit_tool_console
+
+    trajectory = open_trajectory("tenant", "run", str(tmp_path / "nodes.sqlite"), durable=False)
+    events = []
+    trajectory.console_sink = MagicMock()
+    trajectory.console_sink.emit.side_effect = events.append
+    tool = Tool(name="echo", fn=lambda: "ok", effect_class=EffectClass.PURE)
+    for step in (1, 2):
+        for seq, kind in enumerate(("TOOL_CALL", "TOOL_RESULT", "TOOL_CALL"), 2):
+            trajectory._log.append(kind, step, {"tool": "echo"}, "run", "tenant", seq)
+    _emit_tool_console(trajectory, 2, 2, tool)
+    expected = [e["payload"] for e in events]
+    assert len(expected) == 2
+    events.clear()
+    full_read = MagicMock(side_effect=AssertionError("whole-run read"))
+    monkeypatch.setattr(trajectory._log, "list_nodes", full_read)
+    _emit_tool_console(trajectory, 2, 2, tool)
+    assert [e["payload"] for e in events] == expected
+    full_read.assert_not_called()
+    trajectory._log.close()

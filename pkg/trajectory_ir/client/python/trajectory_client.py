@@ -270,7 +270,9 @@ def _emit_tool_console(trajectory: Trajectory, step_n: int, seq: int, tool: Tool
     if trajectory.console_sink is None:
         return
     try:
-        rows = trajectory._log.list_nodes(trajectory.trajectory_id, tenant_id=trajectory.tenant_id)
+        rows = trajectory._log.list_step_nodes(
+            trajectory.trajectory_id, step_n, tenant_id=trajectory.tenant_id
+        )
     except Exception:
         return
     effect = getattr(tool.effect_class, "value", None) or str(tool.effect_class)

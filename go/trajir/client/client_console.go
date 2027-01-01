@@ -134,7 +134,7 @@ func (t *Trajectory) emitToolNodes(stepN, seq int, effect effects.EffectClass) {
 	if t == nil || t.sink == nil || t.log == nil {
 		return
 	}
-	rows, err := t.log.ListNodes(t.TrajectoryID, t.TenantID)
+	rows, err := t.log.ListStepNodes(t.TrajectoryID, t.TenantID, stepN)
 	if err != nil {
 		return
 	}
