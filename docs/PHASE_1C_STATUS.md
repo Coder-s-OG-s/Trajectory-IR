@@ -38,7 +38,7 @@ Epic: **[#151](https://github.com/Coder-s-OG-s/Trajectory-IR/issues/151)**
 ## Branch protection note
 
 Repository is **public**. Classic protection is **enabled** on `main` with the
-ten required check names listed in [maintainer-branch-protection.md](maintainer-branch-protection.md).
+12 required check names listed in [maintainer-branch-protection.md](maintainer-branch-protection.md).
 Force push and branch delete are denied. Temporary merge-only policy (#152) is
 historical; keep good merge hygiene (squash, DCO, milestones).
 
