@@ -1,4 +1,5 @@
 import pickle
+from unittest.mock import Mock
 
 import pytest
 
@@ -309,26 +310,27 @@ def test_get_node_payload_reads_a_trajectory_level_slot(node_log):
     assert node_log.get_node_payload(TRAJ, TENANT, 1, 0, "STATE_SET") is None
 
 
-def test_existing_abort_blocks_without_a_second_abort_write(node_log):
+@pytest.mark.parametrize(
+    "payload", [{}, {"reason": "HOST_FAILURE", "tool": "spawn_builder"}], ids=["empty", "nonempty"]
+)
+def test_existing_abort_blocks_without_a_second_abort_write(node_log, payload):
     _claim(node_log)
     # A host wrote its own ABORT here; another ABORT payload would hit the slot.
-    node_log.append(
-        "ABORT", 1, {"reason": "HOST_FAILURE", "tool": "spawn_builder"}, TRAJ, TENANT, 3
-    )
+    node_log.append("ABORT", 1, payload, TRAJ, TENANT, 3)
+    before = node_log.list_nodes(TRAJ, tenant_id=TENANT)
 
     def boom():
-        raise AssertionError("must not run")
+        raise AssertionError("tool must not run")
 
-    for resolve in (None, boom):
+    resolve = Mock(return_value="resolved")
+    for resolve_fn in (resolve, None):
         gated = make_gated_tool_call(
-            node_log, TRAJ, TENANT, 1, 2, "spawn_builder", boom, resolve_fn=resolve
+            node_log, TRAJ, TENANT, 1, 2, "spawn_builder", boom, resolve_fn=resolve_fn
         )
         with pytest.raises(BlockedNeedsGate):
             gated()
-    assert node_log.get_node_payload(TRAJ, TENANT, 1, 3, "ABORT") == {
-        "reason": "HOST_FAILURE",
-        "tool": "spawn_builder",
-    }
+        assert node_log.list_nodes(TRAJ, tenant_id=TENANT) == before
+    resolve.assert_not_called()
 
 
 _FAILURE = {"error": "integer_domain", "message": "too big", "result_digest": "ab" * 32}
