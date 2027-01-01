@@ -13,11 +13,17 @@ from typing import Any
 
 # Keys whose values are redacted (case-insensitive substring match).
 SECRET_KEY_RE = re.compile(
-    r"(password|passwd|pass[_-]?phrase|secret|token|api[_-]?key|access[_-]?key"
-    r"|authorization|auth|credential|private[_-]?key"
+    r"(password|passwd|pass[_-]?phrase|secret|api[_-]?key|access[_-]?key"
+    r"|authorization|credential|private[_-]?key"
     r"|database[_-]?url|connection[_-]?string|db[_-]?url|dsn)",
     re.IGNORECASE,
 )
+
+# Split both camelCase and acronym boundaries before matching the word "auth".
+CAMEL_CASE_RE = re.compile(r"([a-z0-9])([A-Z])")
+ACRONYM_RE = re.compile(r"([A-Z])([A-Z][a-z])")
+AUTH_KEY_RE = re.compile(r"(?:^|[^a-zA-Z0-9])(?i:auth)(?:$|[^a-zA-Z0-9])")
+TOKEN_COUNT_SUFFIX_RE = re.compile(r"(?:(?i:[_-]tokens)|Tokens)\Z")
 
 # Value shapes that look like a secret regardless of field name.
 SECRET_VALUE_RE = re.compile(
@@ -38,9 +44,32 @@ SECRET_VALUE_RE = re.compile(
 REDACTED = "[REDACTED]"
 
 
+def _is_secret_key(key: str, value: Any) -> bool:
+    if SECRET_KEY_RE.search(key):
+        return True
+    words = ACRONYM_RE.sub(r"\1_\2", key)
+    words = CAMEL_CASE_RE.sub(r"\1_\2", words)
+    if AUTH_KEY_RE.search(words):
+        return True
+
+    if key.lower() == "tokenizer":
+        return False
+
+    # Ignore only the count suffix so other secret markers still apply.
+    count_suffix = TOKEN_COUNT_SUFFIX_RE.search(key)
+    if (
+        count_suffix
+        and count_suffix.start() > 0
+        and isinstance(value, (int, float))
+        and not isinstance(value, bool)
+    ):
+        key = key[: count_suffix.start()]
+    return "token" in key.lower()
+
+
 def redact_value(key: str, value: Any) -> Any:
     """Redact a single value by key name or secret-shaped string content."""
-    if SECRET_KEY_RE.search(key):
+    if _is_secret_key(key, value):
         return REDACTED
     if isinstance(value, dict):
         return {k: redact_value(str(k), v) for k, v in value.items()}

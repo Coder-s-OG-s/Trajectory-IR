@@ -1,0 +1,121 @@
+[
+  {
+    "name": "author metadata",
+    "payload": {
+      "author": "Priya",
+      "authored_at": "2026-12-28",
+      "tokenizer": "example-model"
+    },
+    "expected": {
+      "author": "Priya",
+      "authored_at": "2026-12-28",
+      "tokenizer": "example-model"
+    }
+  },
+  {
+    "name": "nested token counts",
+    "payload": {
+      "max_tokens": 4096,
+      "usage": {
+        "input_tokens": 120,
+        "outputTokens": 48,
+        "total_tokens": 168
+      }
+    },
+    "expected": {
+      "max_tokens": 4096,
+      "usage": {
+        "input_tokens": 120,
+        "outputTokens": 48,
+        "total_tokens": 168
+      }
+    }
+  },
+  {
+    "name": "numeric token count formats",
+    "payload": {
+      "max-tokens": 0,
+      "inputTokens": 120.5,
+      "TOTAL_TOKENS": 168
+    },
+    "expected": {
+      "max-tokens": 0,
+      "inputTokens": 120.5,
+      "TOTAL_TOKENS": 168
+    }
+  },
+  {
+    "name": "auth field boundaries",
+    "payload": {
+      "auth": "example",
+      "x-auth-key": "example",
+      "client_auth": "example",
+      "clientAuthKey": "example",
+      "xAUTHKey": "example",
+      "Authorization": "example",
+      "authToken": "example"
+    },
+    "expected": {
+      "auth": "[REDACTED]",
+      "x-auth-key": "[REDACTED]",
+      "client_auth": "[REDACTED]",
+      "clientAuthKey": "[REDACTED]",
+      "xAUTHKey": "[REDACTED]",
+      "Authorization": "[REDACTED]",
+      "authToken": "[REDACTED]"
+    }
+  },
+  {
+    "name": "credential names",
+    "payload": {
+      "password": "example",
+      "access_token": "example",
+      "refreshToken": "example",
+      "tokens": [
+        "example"
+      ],
+      "usage": {
+        "input_tokens": "120"
+      }
+    },
+    "expected": {
+      "password": "[REDACTED]",
+      "access_token": "[REDACTED]",
+      "refreshToken": "[REDACTED]",
+      "tokens": "[REDACTED]",
+      "usage": {
+        "input_tokens": "[REDACTED]"
+      }
+    }
+  },
+  {
+    "name": "numeric exceptions require count fields",
+    "payload": {
+      "authTokens": 120,
+      "secret_tokens": 120,
+      "access_token": 120,
+      "tokens": 120,
+      "input_tokens": true,
+      "outputTokens": null
+    },
+    "expected": {
+      "authTokens": "[REDACTED]",
+      "secret_tokens": "[REDACTED]",
+      "access_token": "[REDACTED]",
+      "tokens": "[REDACTED]",
+      "input_tokens": "[REDACTED]",
+      "outputTokens": "[REDACTED]"
+    }
+  },
+  {
+    "name": "secret-shaped values under metadata keys",
+    "payload": {
+      "author": "Bearer abcdefghijklmnop",
+      "tokenizer": "Bearer abcdefghijklmnop"
+    },
+    "expected": {
+      "author": "[REDACTED]",
+      "tokenizer": "[REDACTED]"
+    }
+  }
+]

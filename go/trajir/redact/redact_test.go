@@ -1,11 +1,44 @@
 package redact_test
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/redact"
 )
+
+func TestRedactPayloadSharedCases(t *testing.T) {
+	file, err := os.Open(filepath.Join("..", "..", "..", "testdata", "redaction_cases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	var cases []struct {
+		Name     string         `json:"name"`
+		Payload  map[string]any `json:"payload"`
+		Expected map[string]any `json:"expected"`
+	}
+	decoder := json.NewDecoder(file)
+	decoder.UseNumber()
+	if err := decoder.Decode(&cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) == 0 {
+		t.Fatal("no shared redaction cases")
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			if got := redact.RedactPayload("INPUT", tc.Payload); !reflect.DeepEqual(got, tc.Expected) {
+				t.Errorf("RedactPayload() = %#v, want %#v", got, tc.Expected)
+			}
+		})
+	}
+}
 
 func TestRedactValueNonStringLeafPassesThrough(t *testing.T) {
 	if redact.RedactValue("count", 42) != 42 {
@@ -13,6 +46,17 @@ func TestRedactValueNonStringLeafPassesThrough(t *testing.T) {
 	}
 	if redact.RedactValue("ok", true) != true {
 		t.Fatal("bool leaf should pass through unchanged")
+	}
+}
+
+func TestRedactValueNativeTokenCounts(t *testing.T) {
+	for _, count := range []any{int(4096), uint64(168), float64(120.5)} {
+		if got := redact.RedactValue("max_tokens", count); got != count {
+			t.Errorf("numeric count (%T) %v became %v", count, count, got)
+		}
+	}
+	if got := redact.RedactValue("max_tokens", json.Number("example")); got != redact.Redacted {
+		t.Errorf("invalid JSON number became %v, want redaction", got)
 	}
 }
 
