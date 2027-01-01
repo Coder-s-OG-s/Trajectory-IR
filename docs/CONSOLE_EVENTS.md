@@ -369,3 +369,5 @@ If a panel needs a number that is not in §3, §4, §6.1, or §6.2, extend **thi
 - Epic: [#391](https://github.com/Coder-s-OG-s/Trajectory-IR/issues/391)
 - Spec issue: [#392](https://github.com/Coder-s-OG-s/Trajectory-IR/issues/392)
 - Ingest: [CONSOLE_INGEST.md](CONSOLE_INGEST.md) / [#393](https://github.com/Coder-s-OG-s/Trajectory-IR/issues/393)
+
+Local package staging uses ASCII letters, digits, dots, underscores and hyphens for filenames in both SDKs. Other characters become underscores in the console copy. When a replacement occurs, a suffix containing the first 12 hexadecimal digits of SHA-256 of the original UTF-8 basename distinguishes sanitized names. The stem is shortened if needed to keep the stored basename within 180 bytes. Source filenames remain unchanged. Traversal and non-`.tir` filenames remain invalid.

@@ -2,6 +2,7 @@ package emit
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -53,7 +54,7 @@ func StagePackage(dataDir, trajectoryID, srcPath, eventID string) (string, error
 	}
 	// Only real .tir packages are staged. Any other file named in an event
 	// would become downloadable from the console.
-	name, err := SafeTirName(filepath.Base(src))
+	name, err := stagedTirName(filepath.Base(src))
 	if err != nil {
 		return "", err
 	}
@@ -132,6 +133,36 @@ func SafeTirName(base string) (string, error) {
 		return "", errors.New("emit: bad package name")
 	}
 	return base, nil
+}
+
+// stagedTirName normalizes only the local copy, keeping download validation strict.
+func stagedTirName(base string) (string, error) {
+	if base == "" || strings.Contains(base, "..") || strings.ContainsAny(base, `/\`) {
+		return "", errors.New("emit: bad package name")
+	}
+	if !strings.HasSuffix(strings.ToLower(base), ".tir") || len(base) > 180 {
+		return "", errors.New("emit: bad package name")
+	}
+	var b strings.Builder
+	changed := false
+	for _, r := range base[:len(base)-4] {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+			changed = true
+		}
+	}
+	stem := b.String()
+	if changed {
+		digest := sha256.Sum256([]byte(base))
+		// Reserve space for the suffix within the existing filename limit.
+		if len(stem) > 163 {
+			stem = stem[:163]
+		}
+		stem += fmt.Sprintf("-%x", digest[:6])
+	}
+	return SafeTirName(stem + base[len(base)-4:])
 }
 
 // tirMagic is the zip local file header every .tir starts with.

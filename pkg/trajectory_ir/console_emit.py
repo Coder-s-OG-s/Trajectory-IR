@@ -7,6 +7,7 @@ Unset means no sink. Failures are logged and never raised to the caller.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import logging
@@ -236,6 +237,21 @@ def note_seal(
     )
 
 
+def _staged_tir_name(name: str) -> str:
+    if ".." in name or "/" in name or "\\" in name or not name.lower().endswith(".tir"):
+        raise ValueError("bad package name")
+    if len(name.encode("utf-8")) > 180:
+        raise ValueError("package name too long")
+    stem = re.sub(r"[^A-Za-z0-9._-]", "_", name[:-4])
+    if stem != name[:-4]:
+        suffix = hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
+        stem = f"{stem[:163]}-{suffix}"
+    name = stem + name[-4:]
+    if not _TIR_NAME.fullmatch(name):
+        raise ValueError("bad package name")
+    return name
+
+
 def stage_package(data_dir: str, trajectory_id: str, src_path: str, event_id: str = "") -> str:
     """Copy a local .tir into data_dir/packages/<trajectory_id>/."""
     if not data_dir or not trajectory_id:
@@ -250,9 +266,7 @@ def stage_package(data_dir: str, trajectory_id: str, src_path: str, event_id: st
         raise ValueError("package too large")
     # Only real .tir packages are staged. Any other file named in an event
     # would become downloadable from the console.
-    name = os.path.basename(src_path)
-    if not _TIR_NAME.match(name):
-        raise ValueError("bad package name")
+    name = _staged_tir_name(os.path.basename(src_path))
     with open(src_path, "rb") as fh:
         if fh.read(len(_TIR_MAGIC)) != _TIR_MAGIC:
             raise ValueError("not a .tir package")
