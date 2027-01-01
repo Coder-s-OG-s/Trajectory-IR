@@ -38,14 +38,14 @@ honesty checklist. Fill drafts here before filing on
 
 ---
 
-## 2. Honest readiness snapshot (checked 2026-11-22, `main`)
+## 2. Honest readiness snapshot (checked 2026-12-27, `main`)
 
 Update this table monthly.
 
 | Area | Status | Notes |
 |------|--------|--------|
 | Apache-2.0 project license | **Ready** | `LICENSE` |
-| Public code, works | **Ready** | Go + Python, releases through `v0.3.0` |
+| Public code, works | **Ready** | Go + Python, releases through `v0.4.1` |
 | DCO on contributions | **Ready** | CI DCO job + CONTRIBUTING |
 | Code of Conduct file | **Ready** | `CODE_OF_CONDUCT.md` + README links |
 | Contributing guide | **Ready** | `CONTRIBUTING.md` |
@@ -53,13 +53,13 @@ Update this table monthly.
 | MAINTAINERS.md (Name / GitHub ID / **Company**) | **Ready** | `MAINTAINERS.md` |
 | GOVERNANCE.md | **Ready** | `GOVERNANCE.md` |
 | ROADMAP (public URL) | **Ready** | `docs/ROADMAP.md` |
-| ADOPTERS (optional) | **Empty** | `ADOPTERS.md` has no entries. The form recommends production users; first outside pilot is #541 |
+| ADOPTERS (optional) | **Partial** | `ADOPTERS.md` lists BTTP; the first outside pilot is #541 |
 | Scope / non-goals | **Ready** | `docs/SCOPE_AND_NON_GOALS.md` + roadmap |
 | Business / product separation | **Partial** | The roadmap paragraph exists. `MAINTAINERS.md` lists the lead maintainer under EliteFolks and `CI_HARDENING.md` says contributors are one organization, so the form answer has to say whether EliteFolks has a related product or service (§4.2) |
 | Org diversity of maintainers | **Partial** | Documented; more multi-employer diversity still helps |
 | Neutral GitHub org transfer-ready | **Plan** | Onboarding requires neutral org |
 | OpenSSF Best Practices badge | **Ready** | Passing, [project 14075](https://www.bestpractices.dev/projects/14075). Silver 7%, OSPS Baseline level 1 0% (#372) |
-| Scorecard / CI harden | **Ready** | Scorecard 8.3 (2026-11-22); CodeQL, fuzzing, SBOM. Lowest checks: Signed-Releases 0, Contributors 3, Branch-Protection 4, Pinned-Dependencies 5, CII-Best-Practices 5. v0.3.0 artifacts are unsigned. `main` needs 0 approvals. Open items in #380 |
+| Scorecard / CI harden | **Ready** | Scorecard 9.1 (2026-12-27); CodeQL, fuzzing, SBOM. Lowest checks: Contributors 3, Signed-Releases 4, CII-Best-Practices 5, Branch-Protection 8. v0.4.1 and v0.4.0 have signed artifacts and provenance; v0.4.1 is immutable. `main` requires 1 approval. Open items in #380 |
 | Dependency licenses | **Disclose** | Go tree is all allowlisted. `psycopg` and `psycopg-binary` (LGPL-3.0-only, optional `postgres` extra) are not on the CNCF allowlist and have no approved exception, so they go in the form's "not on the allowlist" answer. See `docs/THIRD_PARTY_LICENSES.md` |
 | Landscape listing | **No** | After acceptance typically |
 | LFX Insights listing | **No** | The form asks; "No" is a normal answer before acceptance |
@@ -67,7 +67,7 @@ Update this table monthly.
 | PyPI package | **Ready** | [`trajectory-ir`](https://pypi.org/project/trajectory-ir/), first uploaded as `0.4.1` on 2026-12-26 (#533) |
 | TAG engagement / GTR Day 0 | **Not started** | Optional on the form, but the TOC reads it (§4.4) |
 | CNCF project integrations | **Weak** | Only optional OpenTelemetry span correlation in the Python integrations. Temporal, DBOS and Restate are not CNCF projects (§4.3, §7) |
-| Repo age 6+ months | **Not yet** | Created 2026-07-26; eligible from 2027-01-26 (about 9 weeks after this check) |
+| Repo age 6+ months | **Not yet** | Created 2026-07-26; eligible from 2027-01-26 (about 4 weeks after this check) |
 | Contribution Agreement signatory | **Open** | Org/legal decision |
 | Application contact emails | **Open** | Maintainers who will answer TOC questions |
 | Trademark and accounts transfer | **Open** | Maintainers have not agreed yet |

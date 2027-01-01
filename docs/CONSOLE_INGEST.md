@@ -85,3 +85,9 @@ traj = open_trajectory(tenant, traj, db_path, console_sink=from_env())
 ```
 
 HTTP is `TRAJIR_CONSOLE_SINK=http`, `TRAJIR_CONSOLE_URL` (default `http://127.0.0.1:8787`), and optional `TRAJIR_CONSOLE_TOKEN`.
+
+
+If an HTTP sink times out or cannot connect, it skips optional events for 30 seconds
+and tries one new event after the cooldown. A failed probe starts another cooldown;
+an HTTP response resumes sending (non-201 responses still report an error).
+Dropped events are not queued for replay. The durable node log is unaffected.
