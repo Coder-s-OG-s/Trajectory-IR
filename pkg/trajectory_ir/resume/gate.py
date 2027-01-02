@@ -284,7 +284,10 @@ def make_gated_tool_call(
                 return stored["result"]
             # An ABORT here is final. Writing another one could differ from a
             # host's own ABORT payload and fail as a slot conflict.
-            if node_log.get_node_payload(trajectory_id, tenant_id, step_n, seq + 1, "ABORT"):
+            abort_payload = node_log.get_node_payload(
+                trajectory_id, tenant_id, step_n, seq + 1, "ABORT"
+            )
+            if abort_payload is not None:
                 raise BlockedNeedsGate(step_n, tool_name)
             if resolve_fn is not None:
                 resolved = bind_call_meta(meta, resolve_fn, kwargs)
