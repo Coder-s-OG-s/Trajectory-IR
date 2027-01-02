@@ -7,6 +7,7 @@
 //	install  write hook and MCP config for a host into a project
 //	runs     list recorded sessions
 //	export   export one session as a .tir package
+//	import   check a .tir package and add it to a run directory
 //	verify   offline evidence checks for a .tir package
 //	sign     sign an existing .tir package
 //	keygen   generate an Ed25519 signing keypair
@@ -61,6 +62,8 @@ func run(args []string, c cliIO) int {
 		return cmdRuns(args[1:], c)
 	case "export":
 		return cmdExport(args[1:], c)
+	case "import":
+		return cmdImport(args[1:], c)
 	case "verify":
 		return cmdVerify(args[1:], c)
 	case "sign":
@@ -104,6 +107,7 @@ commands:
   install  write hook and MCP config for %s
   runs     list recorded agent sessions in a project
   export   export one session as a .tir package
+  import   check a .tir package like verify and add its nodes to a run directory
   verify   audit a .tir package (hash, seal-before-execute, open-world, signature)
   sign     sign an existing .tir package with an Ed25519 private key
   keygen   generate an Ed25519 signing keypair for sign, export and verify
@@ -144,15 +148,44 @@ func (s *stringList) Set(v string) error {
 	return nil
 }
 
+// signatureFlags are the signature and trust flags of verify and import.
+type signatureFlags struct {
+	require   *bool
+	trustKeys hexKeyFlag
+	trustIDs  stringList
+}
+
+func addSignatureFlags(fs *flag.FlagSet) *signatureFlags {
+	s := &signatureFlags{}
+	s.require = fs.Bool("require-signature", false, "fail when SIGNATURE member is missing")
+	fs.Var(&s.trustKeys, "trust-key", "hex ed25519 public key to trust; repeat for more than one")
+	fs.Var(&s.trustIDs, "trust-key-id", "signer key_id to trust; repeat for more than one")
+	return s
+}
+
+func (s *signatureFlags) options() audit.Options {
+	opts := audit.Options{RequireSignature: *s.require}
+	if s.trustKeys.set {
+		opts.TrustedKeys = s.trustKeys.keys
+	}
+	if len(s.trustIDs) > 0 {
+		opts.TrustedKeyIDs = []string(s.trustIDs)
+	}
+	return opts
+}
+
+func printFindings(w io.Writer, path string, res *audit.Result) {
+	fmt.Fprintf(w, "FAIL %s\n", path)
+	for _, f := range res.Findings {
+		fmt.Fprintf(w, "  %s\n", f)
+	}
+}
+
 func cmdVerify(args []string, c cliIO) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	fs.SetOutput(c.stderr)
-	requireSig := fs.Bool("require-signature", false, "fail when SIGNATURE member is missing")
+	sig := addSignatureFlags(fs)
 	asJSON := fs.Bool("json", false, "print Result as JSON")
-	var trustKeys hexKeyFlag
-	var trustIDs stringList
-	fs.Var(&trustKeys, "trust-key", "hex ed25519 public key to trust; repeat for more than one")
-	fs.Var(&trustIDs, "trust-key-id", "signer key_id to trust; repeat for more than one")
 	if err := parseFlagsAnywhere(fs, args); err != nil {
 		return 2
 	}
@@ -161,14 +194,7 @@ func cmdVerify(args []string, c cliIO) int {
 		return 2
 	}
 	path := fs.Arg(0)
-	opts := audit.Options{RequireSignature: *requireSig}
-	if trustKeys.set {
-		opts.TrustedKeys = trustKeys.keys
-	}
-	if len(trustIDs) > 0 {
-		opts.TrustedKeyIDs = []string(trustIDs)
-	}
-	res, err := audit.VerifyFile(path, opts)
+	res, err := audit.VerifyFile(path, sig.options())
 	if err != nil {
 		fmt.Fprintf(c.stderr, "trajir verify: %v\n", err)
 		return 2
@@ -185,10 +211,7 @@ func cmdVerify(args []string, c cliIO) int {
 	} else if res.OK {
 		fmt.Fprintf(c.stdout, "OK %s\n", path)
 	} else {
-		fmt.Fprintf(c.stderr, "FAIL %s\n", path)
-		for _, f := range res.Findings {
-			fmt.Fprintf(c.stderr, "  %s\n", f)
-		}
+		printFindings(c.stderr, path, res)
 	}
 	if res.OK {
 		return 0

@@ -223,6 +223,18 @@ A package holds at most 32 MiB of nodes, which every tool call's arguments and
 result count toward. A longer session cannot be exported as one package yet:
 export stops with a `tir limit` error instead of writing a file verify rejects.
 
+To look at a package from someone else, import it into its own run directory:
+
+```bash
+trajir import session.tir --work-dir received   # same check as verify, then adds the nodes
+trajir runs --work-dir received
+```
+
+A package that fails the check is not imported. Importing the same package
+again adds nothing. `--require-signature`, `--trust-key` and `--trust-key-id`
+work as in `trajir verify`. The imported steps get the time of the import, not
+their original time (#695).
+
 ## Uninstall
 
 - Claude Code: `/plugin uninstall trajectory-ir`.

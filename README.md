@@ -205,6 +205,13 @@ Then check any pack you export:
 ./go/trajir.exe verify path/to/pack.tir
 ```
 
+To load a pack that someone sent you, import it into a run directory. It gets the same check first, and a pack that fails is not imported:
+
+```bash
+./go/trajir.exe import path/to/pack.tir --work-dir path/to/run
+./go/trajir.exe runs --work-dir path/to/run
+```
+
 Every file the installer writes, the hook exit codes, and a troubleshooting table are in **[USERS.md](USERS.md)**.
 
 <details>

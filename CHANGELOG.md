@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `trajir import <pack.tir> --work-dir DIR` checks a package like `trajir verify` and
+  adds its nodes to `nodes.sqlite` in that directory (#745)
+
 ### Fixed
 
 - Go NodeLog (SQLite and Postgres): calls after `Close` return `ErrClosed` instead of
