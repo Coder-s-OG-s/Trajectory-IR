@@ -150,6 +150,11 @@ Active OpenSSF work tracks under milestone
 [OpenSSF security bar](https://github.com/Coder-s-OG-s/Trajectory-IR/milestone/10).
 Project Security Insights metadata: root [`SECURITY_INSIGHTS.yml`](../SECURITY_INSIGHTS.yml).
 
+## OSPS Baseline Level 1
+
+See the [evidence checklist](OSPS_BASELINE_L1.md) for the control mapping,
+verification needs, and remaining owner decisions (issue #372).
+
 ## Scorecard blockers
 
 Live score and per-check results:
