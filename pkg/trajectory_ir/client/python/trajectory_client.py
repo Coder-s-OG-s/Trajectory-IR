@@ -215,7 +215,7 @@ def exec_tool(trajectory: Trajectory, step_n: int, call: dict, tool: Tool, seq: 
     Args:
         trajectory: The trajectory context
         step_n: Step number
-        call: Tool call dict with "args" key
+        call: Tool call dict with optional "args" mapping
         tool: Tool definition with name, fn, and effect_class
         seq: Sequence number within the step (caller-supplied, must be unique per call)
              Suggested allocation: seq = 2 + 2*i for i-th tool call in a step
@@ -233,6 +233,15 @@ def exec_tool(trajectory: Trajectory, step_n: int, call: dict, tool: Tool, seq: 
         tool_name=tool.name,
         effect_class=sandbox_effect(tool.effect_class, getattr(tool, "sensitive", False)),
     )
+    raw_args = call.get("args")
+    if raw_args is None:
+        args: Mapping[str, Any] = {}
+    elif isinstance(raw_args, Mapping):
+        args = raw_args
+    else:
+        raise TypeError(
+            f"tool {tool.name!r}: call['args'] must be a mapping, got {type(raw_args).__name__}"
+        )
     log = trajectory._log
     try:
         if requires_block_and_gate(tool.effect_class):
@@ -246,7 +255,7 @@ def exec_tool(trajectory: Trajectory, step_n: int, call: dict, tool: Tool, seq: 
                 tool_fn=tool.fn,
                 resolve_fn=getattr(tool, "resolve", None),
             )
-            result = fn(**call["args"])
+            result = fn(**args)
         else:
             fn = make_plain_tool_call(
                 log,
@@ -257,7 +266,7 @@ def exec_tool(trajectory: Trajectory, step_n: int, call: dict, tool: Tool, seq: 
                 tool_name=tool.name,
                 tool_fn=tool.fn,
             )
-            result = fn(**call["args"])
+            result = fn(**args)
     except Exception:
         _emit_tool_console(trajectory, step_n, seq, tool)
         raise
@@ -370,6 +379,7 @@ def resume(
     db_path: str = "trajectory.sqlite",
     *,
     mode: RunMode | str = RunMode.LIVE,
+    console_sink: Any = None,
     durable: bool | None = None,
 ) -> Trajectory:
     """Reattach to a trajectory that already has node log history.
@@ -387,7 +397,7 @@ def resume(
     caller bug (wrong db_path or trajectory_id), and should fail loudly
     rather than silently behave like ``open_trajectory``.
 
-    ``durable`` behaves as in ``open_trajectory``.
+    ``console_sink`` and ``durable`` behave as in ``open_trajectory``.
     """
     _init_durable_backend(db_path, durable)
     traj = Trajectory(
@@ -395,6 +405,7 @@ def resume(
         tenant_id=tenant_id,
         db_path=db_path,
         mode=normalize_run_mode(mode),
+        console_sink=console_sink,
     )
     try:
         found = traj._log.has_trajectory(trajectory_id, tenant_id=tenant_id)

@@ -162,3 +162,57 @@ def test_open_trajectory_does_not_pollute_cwd_with_trajectory_id_sqlite(
 
     assert not (tmp_path / f"{traj_id}.sqlite").exists()
     assert Path(db_path).exists()
+
+
+def test_resume_forwards_events_to_console_sink(db_path):
+    class _Capture:
+        def __init__(self):
+            self.events = []
+
+        def emit(self, event):
+            self.events.append(event)
+
+    with open_trajectory(
+        tenant_id="demo", trajectory_id="test-resume-sink", db_path=db_path, durable=False
+    ) as traj:
+        project(traj, step_n=1, context={"step": 1})
+
+    sink = _Capture()
+    with resume(
+        trajectory_id="test-resume-sink",
+        tenant_id="demo",
+        db_path=db_path,
+        console_sink=sink,
+        durable=False,
+    ) as resumed:
+        seal_decision(resumed, step_n=2, plan={"tool_calls": []})
+        commit_step(resumed, step_n=2, seq=2)
+
+    kinds = [event["kind"] for event in sink.events]
+    assert "node.appended" in kinds
+    assert "seal.created" in kinds
+
+
+@pytest.mark.parametrize("call", [{"name": "ping"}, {"name": "ping", "args": None}])
+@pytest.mark.parametrize("effect_class", [EffectClass.PURE, EffectClass.NON_IDEMPOTENT_WRITE])
+def test_exec_tool_missing_or_none_args_runs_zero_arg_tool(db_path, call, effect_class):
+    case = "none" if "args" in call else "missing"
+    with open_trajectory(
+        tenant_id="demo",
+        trajectory_id=f"test-no-args-{effect_class.value}-{case}",
+        db_path=db_path,
+        durable=False,
+    ) as traj:
+        tool = Tool(name="ping", fn=lambda: "ok", effect_class=effect_class)
+        result = exec_tool(traj, step_n=1, call=call, tool=tool, seq=2)
+    assert result.result == "ok"
+
+
+@pytest.mark.parametrize("bad_args", [["a"], [], "not-a-mapping", 42])
+def test_exec_tool_non_mapping_args_raises_type_error(db_path, bad_args):
+    with open_trajectory(
+        tenant_id="demo", trajectory_id="test-bad-args", db_path=db_path, durable=False
+    ) as traj:
+        tool = Tool(name="ping", fn=lambda: "ok", effect_class=EffectClass.PURE)
+        with pytest.raises(TypeError, match="ping"):
+            exec_tool(traj, step_n=1, call={"name": "ping", "args": bad_args}, tool=tool, seq=2)
