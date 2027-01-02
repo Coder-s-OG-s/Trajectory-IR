@@ -319,6 +319,8 @@ python integrations/langgraph/demo_stub.py
 
 Then open `http://127.0.0.1:8787/?id=langgraph-demo`. `TRAJIR_CONSOLE_SINK=file` writes NDJSON under `TRAJIR_CONSOLE_DATA` instead of HTTP. Leave the sink unset and nothing is emitted. A sink error is logged. The node log and the package write still succeed.
 
+The HTTP sink is best-effort. After a transport failure it pauses attempts for 30 seconds per sink and drops events during that pause rather than queuing them for replay. The next event after the pause is a recovery probe. HTTP error responses are reported normally and do not trigger the cooldown.
+
 Numbers on the console are `ceil(chars/4)` estimates. They are not the provider's `prompt_tokens` and they are not an invoice.
 
 ## LangGraph

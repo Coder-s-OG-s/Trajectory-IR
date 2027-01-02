@@ -23,10 +23,13 @@ import contextlib
 import hashlib
 import json
 import logging
+import lzma
 import os
+import stat
 import tempfile
 import warnings
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -64,6 +67,16 @@ MAX_TOTAL_UNCOMPRESSED_BYTES = 128 * 1024 * 1024  # 128 MiB total
 MAX_NODES = 100_000
 MAX_SEALS = 100_000
 MAX_ARTIFACTS = 10_000
+
+_ZIP_MEMBER_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    RuntimeError,  # encrypted entries and unsupported compression (NotImplementedError)
+    ValueError,
+    OSError,
+)
 
 _REQUIRED_MEMBERS = frozenset(
     {
@@ -105,16 +118,32 @@ def _format_major(value: str) -> int | None:
     return int(major)
 
 
-def _check_package_format(manifest: Any, compat_raw: bytes) -> None:
+def _decode_member(data: bytes, member: str) -> str:
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        line = data.count(b"\n", 0, exc.start) + 1
+        raise TirVerificationError(f"{member} line {line}: invalid UTF-8") from exc
+
+
+def _parse_json_member(data: str, location: str) -> Any:
+    try:
+        return json.loads(data)
+    except json.JSONDecodeError as exc:
+        raise TirVerificationError(
+            f"{location}: invalid JSON at column {exc.colno}: {exc.msg}"
+        ) from exc
+    except (ValueError, RecursionError) as exc:
+        # The decoder can reject very large integers or deeply nested containers.
+        raise TirVerificationError(f"{location}: invalid JSON: {exc}") from exc
+
+
+def _check_package_format(manifest: Any, compat: Any) -> None:
     """Reject a package_format this reader does not implement (spec section 9).
 
     manifest.json and COMPAT.json must both name it, agree, and use the
     MAJOR.MINOR form. A newer minor of the same major is accepted.
     """
-    try:
-        compat = json.loads(compat_raw)
-    except json.JSONDecodeError as exc:
-        raise TirError(f"COMPAT.json: {exc}") from None
     from_compat = compat.get("package_format") if isinstance(compat, dict) else None
     if not isinstance(from_compat, str):
         raise TirFormatError("COMPAT.json has no package_format string")
@@ -132,8 +161,7 @@ def _check_package_format(manifest: Any, compat_raw: bytes) -> None:
         raise TirFormatError(
             f"package_format {from_compat}, this reader implements {PACKAGE_FORMAT_VERSION}"
         )
-    if isinstance(compat, dict):
-        _check_min_runtime(compat)
+    _check_min_runtime(compat)
 
 
 def _runtime_parts(value: str) -> tuple[int, int, int] | None:
@@ -224,9 +252,12 @@ def _read_zip_member(zf: zipfile.ZipFile, name: str, *, budget: list[int]) -> by
             f"exceeds limit {MAX_UNCOMPRESSED_ENTRY_BYTES}"
         )
     limit = min(MAX_UNCOMPRESSED_ENTRY_BYTES, budget[0])
-    with zf.open(name) as fp:
-        # Read exactly the active limit + 1 byte to detect overrun
-        data = fp.read(limit + 1)
+    try:
+        with zf.open(name) as fp:
+            # Read exactly the active limit + 1 byte to detect overrun
+            data = fp.read(limit + 1)
+    except _ZIP_MEMBER_ERRORS as exc:
+        raise TirVerificationError(f"{name}: corrupt ZIP member: {exc}") from exc
     if len(data) > MAX_UNCOMPRESSED_ENTRY_BYTES:
         raise TirLimitError(f"zip member {name!r} expanded beyond per-entry limit")
     if len(data) > budget[0]:
@@ -252,7 +283,7 @@ def _verify_node_record(rec: dict[str, Any]) -> None:
             rec["kind"],
             ph,
         )
-    except (NodeValidationError, KeyError, TypeError, ValueError, RuntimeError) as e:
+    except (NodeValidationError, KeyError, TypeError, ValueError, OverflowError, RuntimeError) as e:
         raise TirVerificationError(f"node {rec.get('id')}: {e}") from e
     if rec.get("id") != expected:
         raise TirVerificationError(
@@ -641,6 +672,27 @@ def load_tir_unverified(path: str | Path) -> TirPackage:
     return _load_tir_impl(path, verify=False)
 
 
+def _open_tir_archive(path: Path) -> zipfile.ZipFile:
+    # Let stat propagate missing paths, but never try to open a pipe as an archive.
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise TirError(f"not a regular file: {path}")
+    try:
+        return zipfile.ZipFile(path, "r")
+    except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError) as exc:
+        raise TirError(f"{path}: invalid ZIP archive: {exc}") from exc
+
+
+def _check_records(records: Any, member: str, *fields: str) -> None:
+    if not isinstance(records, list):
+        raise TirVerificationError(f"{member}: expected an array")
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise TirVerificationError(f"{member}[{index}]: expected an object")
+        for field in fields:
+            if not isinstance(record.get(field), str):
+                raise TirVerificationError(f"{member}[{index}]: expected string field {field}")
+
+
 def _load_tir_impl(
     path: str | Path,
     *,
@@ -650,10 +702,7 @@ def _load_tir_impl(
     trusted_key_ids: list[str] | None = None,
 ) -> TirPackage:
     path = Path(path)
-    if not path.is_file():
-        raise TirError(f"package not found: {path}")
-
-    with zipfile.ZipFile(path, "r") as zf:
+    with _open_tir_archive(path) as zf:
         names = zf.namelist()
         if len(names) > MAX_ZIP_ENTRIES:
             raise TirLimitError(f"too many zip entries: {len(names)} > {MAX_ZIP_ENTRIES}")
@@ -676,24 +725,43 @@ def _load_tir_impl(
             seen.add(name)
 
         budget = [MAX_TOTAL_UNCOMPRESSED_BYTES]
-        manifest = json.loads(_read_zip_member(zf, "manifest.json", budget=budget))
-        seals = json.loads(_read_zip_member(zf, "seals.json", budget=budget))
+
+        def read_text(name: str) -> str:
+            return _decode_member(_read_zip_member(zf, name, budget=budget), name)
+
+        def read_json(name: str) -> Any:
+            return _parse_json_member(read_text(name), name)
+
+        manifest = read_json("manifest.json")
+        seals = read_json("seals.json")
         if isinstance(seals, list) and len(seals) > MAX_SEALS:
             raise TirLimitError(f"too many seals: > {MAX_SEALS}")
-        artifacts_manifest = json.loads(
-            _read_zip_member(zf, "artifacts-manifest.json", budget=budget)
-        )
-        _check_package_format(manifest, _read_zip_member(zf, "COMPAT.json", budget=budget))
+        artifacts_manifest = read_json("artifacts-manifest.json")
+        _check_package_format(manifest, read_json("COMPAT.json"))
 
-        nodes_raw = _read_zip_member(zf, "nodes.ndjson", budget=budget).decode("utf-8")
+        nodes_raw = read_text("nodes.ndjson")
+        number = 0
         nodes: list[dict[str, Any]] = []
         for line in nodes_raw.split("\n"):
             line = line.strip()
+            number += 1
             if not line:
                 continue
-            nodes.append(json.loads(line))
-            if len(nodes) > MAX_NODES:
+            if len(nodes) >= MAX_NODES:
                 raise TirLimitError(f"too many nodes: > {MAX_NODES}")
+            location = f"nodes.ndjson line {number}"
+            node = _parse_json_member(line, location)
+            if verify:
+                if not isinstance(node, dict):
+                    raise TirVerificationError(f"{location}: expected an object")
+                for field in ("payload", "id", "tenant_id", "trajectory_id", "seq", "kind"):
+                    if field not in node:
+                        raise TirVerificationError(f"{location}: missing field {field}")
+                try:
+                    _verify_node_record(node)
+                except TirVerificationError as exc:
+                    raise TirVerificationError(f"{location}: {exc}") from exc
+            nodes.append(node)
 
         if isinstance(artifacts_manifest, list) and len(artifacts_manifest) > MAX_ARTIFACTS:
             raise TirLimitError(f"too many artifact manifest entries: > {MAX_ARTIFACTS}")
@@ -716,10 +784,10 @@ def _load_tir_impl(
         if verify:
             if not nodes:
                 raise TirVerificationError("package has no nodes")
-            for n in nodes:
-                _verify_node_record(n)
             _verify_single_tenant(manifest, nodes)
             expected_seals = _seals_from_nodes(nodes)
+            _check_records(seals, "seals.json", "node_id", "content_hash")
+            _check_records(artifacts_manifest, "artifacts-manifest.json", "content_hash")
             by_id = {s["node_id"]: s for s in seals}
             for exp in expected_seals:
                 got = by_id.get(exp["node_id"])
