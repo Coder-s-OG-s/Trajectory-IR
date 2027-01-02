@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from trajectory_ir.runtime.redact import (
     REDACTED,
     redact_payload,
     redact_projection_context,
     redact_value,
 )
+
+
+def test_redact_payload_shared_cases():
+    fixture = Path(__file__).resolve().parents[2] / "testdata" / "redaction_cases.json"
+    cases = json.loads(fixture.read_text(encoding="utf-8"))
+    assert cases
+    for case in cases:
+        assert redact_payload("INPUT", case["payload"]) == case["expected"], case["name"]
 
 
 def test_redact_value_by_key_name():
