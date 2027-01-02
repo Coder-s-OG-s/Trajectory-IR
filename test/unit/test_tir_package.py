@@ -737,3 +737,141 @@ def test_python_loads_go_generated_tir_with_raw_nel() -> None:
     assert len(pkg.nodes) == 5
     call = next(n for n in pkg.nodes if n["kind"] == "TOOL_CALL")
     assert call["payload"]["args"]["file_path"] == "a\u0085b"
+
+
+def test_export_tir_rejects_nodes_over_member_limit_and_leaves_no_file(
+    sample_log: NodeLog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trajectory_ir.package import tir as tir_mod
+
+    baseline = export_tir(sample_log, "t-export", tmp_path / "baseline.tir", mode="thin")
+    with zipfile.ZipFile(baseline) as zf:
+        limit = max(info.file_size for info in zf.infolist() if info.filename != "nodes.ndjson")
+
+    out = tmp_path / "too-big.tir"
+    monkeypatch.setattr(tir_mod, "MAX_UNCOMPRESSED_ENTRY_BYTES", limit)
+    with pytest.raises(
+        tir_mod.TirLimitError,
+        match=(
+            rf"nodes\.ndjson would be over {limit} bytes, "
+            r"the most a reader accepts per member; "
+            r"the trajectory is too large for one package"
+        ),
+    ):
+        export_tir(sample_log, "t-export", out, mode="thin")
+    assert not out.exists()
+    assert not list(tmp_path.glob(f".{out.name}.*"))
+
+
+def test_export_tir_just_under_member_limit_exports_and_loads(
+    sample_log: NodeLog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trajectory_ir.package import tir as tir_mod
+
+    baseline = export_tir(sample_log, "t-export", tmp_path / "baseline.tir", mode="thin")
+    with zipfile.ZipFile(baseline) as zf:
+        max_member = max(info.file_size for info in zf.infolist())
+
+    monkeypatch.setattr(tir_mod, "MAX_UNCOMPRESSED_ENTRY_BYTES", max_member)
+    out = tmp_path / "exact-limit.tir"
+    export_tir(sample_log, "t-export", out, mode="thin")
+    pkg = load_tir(out)
+    assert len(pkg.nodes) == 5
+
+    monkeypatch.setattr(tir_mod, "MAX_UNCOMPRESSED_ENTRY_BYTES", max_member - 1)
+    rejected = tmp_path / "one-byte-over.tir"
+    with pytest.raises(tir_mod.TirLimitError, match="would be over"):
+        export_tir(sample_log, "t-export", rejected, mode="thin")
+    assert not rejected.exists()
+    assert not list(tmp_path.glob(f".{rejected.name}.*"))
+
+
+def test_export_tir_rejects_total_size_over_limit(
+    sample_log: NodeLog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trajectory_ir.package import tir as tir_mod
+
+    baseline = export_tir(sample_log, "t-export", tmp_path / "baseline.tir", mode="thin")
+    with zipfile.ZipFile(baseline) as zf:
+        total_size = sum(info.file_size for info in zf.infolist())
+
+    monkeypatch.setattr(tir_mod, "MAX_TOTAL_UNCOMPRESSED_BYTES", total_size - 1)
+    out = tmp_path / "total-over.tir"
+    with pytest.raises(
+        tir_mod.TirLimitError,
+        match=rf"package would be over {total_size - 1} bytes uncompressed",
+    ):
+        export_tir(sample_log, "t-export", out, mode="thin")
+    assert not out.exists()
+    assert not list(tmp_path.glob(f".{out.name}.*"))
+
+
+def test_export_tir_rejects_count_limits(
+    sample_log: NodeLog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trajectory_ir.package import tir as tir_mod
+
+    out = tmp_path / "count-over.tir"
+
+    monkeypatch.setattr(tir_mod, "MAX_NODES", 4)
+    with pytest.raises(tir_mod.TirLimitError, match=r"too many nodes to export: 5 > 4"):
+        export_tir(sample_log, "t-export", out, mode="thin")
+    assert not out.exists()
+    monkeypatch.undo()
+
+    monkeypatch.setattr(tir_mod, "MAX_SEALS", 0)
+    with pytest.raises(tir_mod.TirLimitError, match=r"too many seals to export: 1 > 0"):
+        export_tir(sample_log, "t-export", out, mode="thin")
+    assert not out.exists()
+    monkeypatch.undo()
+
+    monkeypatch.setattr(tir_mod, "MAX_ARTIFACTS", 1)
+    refs = [
+        ArtifactRef(logical_path="a", content_hash="a" * 64),
+        ArtifactRef(logical_path="b", content_hash="b" * 64),
+    ]
+    with pytest.raises(tir_mod.TirLimitError, match=r"too many artifacts: 2 > 1"):
+        export_tir(sample_log, "t-export", out, mode="thin", artifacts=refs)
+    assert not out.exists()
+    monkeypatch.undo()
+
+    monkeypatch.setattr(tir_mod, "MAX_ZIP_ENTRIES", 5)
+    with pytest.raises(tir_mod.TirLimitError, match=r"too many zip entries to export: 6 > 5"):
+        export_tir(sample_log, "t-export", out, mode="thin", sign_key=b"\x00" * 64)
+    assert not out.exists()
+
+
+def test_export_tir_counts_signature_bytes_in_total_limit(
+    sample_log: NodeLog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nacl.signing import SigningKey
+
+    from trajectory_ir.package import tir as tir_mod
+
+    sk = SigningKey.generate()
+    sign_key = sk.encode() + sk.verify_key.encode()
+
+    baseline = export_tir(sample_log, "t-export", tmp_path / "unsigned.tir", mode="thin")
+    with zipfile.ZipFile(baseline) as zf:
+        unsigned_total = sum(info.file_size for info in zf.infolist())
+
+    monkeypatch.setattr(tir_mod, "MAX_TOTAL_UNCOMPRESSED_BYTES", unsigned_total)
+    out = tmp_path / "signed-over.tir"
+    notices: list[dict] = []
+    with pytest.raises(
+        tir_mod.TirLimitError,
+        match=rf"package would be over {unsigned_total} bytes uncompressed",
+    ):
+        export_tir(
+            sample_log,
+            "t-export",
+            out,
+            mode="thin",
+            sign_key=sign_key,
+            on_exported=notices.append,
+        )
+    assert not out.exists()
+    assert not list(tmp_path.glob(f".{out.name}.*"))
+    assert len(notices) == 1
+    assert notices[0]["ok"] is False
+    assert notices[0]["error"] == "TirLimitError"
