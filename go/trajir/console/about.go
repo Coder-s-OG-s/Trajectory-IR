@@ -36,6 +36,7 @@ type AboutView struct {
 	DataBytes     int64       `json:"data_bytes"`
 	RunCount      int         `json:"run_count"`
 	EventCount    int         `json:"event_count"`
+	SkippedLines  int         `json:"skipped_lines"`
 	PackageCount  int         `json:"package_count"`
 	AuthRequired  bool        `json:"auth_required"`
 	LoopbackTools bool        `json:"loopback_tools"`
@@ -60,9 +61,10 @@ func (s *Store) About() (AboutView, error) {
 	if err != nil {
 		return AboutView{}, err
 	}
-	events := 0
+	events, skipped := 0, 0
 	for _, sum := range sums {
 		events += sum.EventCount
+		skipped += sum.skippedLines
 	}
 	pkgs, err := s.countPackages()
 	if err != nil {
@@ -79,6 +81,7 @@ func (s *Store) About() (AboutView, error) {
 		DataBytes:     bytes,
 		RunCount:      len(sums),
 		EventCount:    events,
+		SkippedLines:  skipped,
 		PackageCount:  pkgs,
 		LoopbackTools: true,
 		Health:        "ok",

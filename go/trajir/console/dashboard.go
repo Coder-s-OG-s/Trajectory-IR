@@ -11,6 +11,7 @@ type RunCard struct {
 	TrajectoryID                 string `json:"trajectory_id"`
 	Runtime                      string `json:"runtime,omitempty"`
 	EventCount                   int    `json:"event_count"`
+	SkippedLines                 int    `json:"skipped_lines"`
 	NodeCount                    int    `json:"node_count"`
 	LastTS                       string `json:"last_ts,omitempty"`
 	SealCreatedCount             int    `json:"seal_created_count"`
@@ -49,6 +50,7 @@ func runCardFrom(sum Summary) RunCard {
 		TrajectoryID:                 sum.TrajectoryID,
 		Runtime:                      sum.Runtime,
 		EventCount:                   sum.EventCount,
+		SkippedLines:                 sum.skippedLines,
 		NodeCount:                    sum.NodeCount,
 		LastTS:                       sum.LastTS,
 		SealCreatedCount:             sum.SealCreatedCount,

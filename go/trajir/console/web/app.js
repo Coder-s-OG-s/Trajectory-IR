@@ -309,6 +309,11 @@
     el.classList.toggle("ok", n !== null && n !== undefined);
   }
 
+  function skippedNotice(run) {
+    const n = run.skipped_lines || 0;
+    return n > 0 ? `${fmt(n)} skipped ${n === 1 ? "line" : "lines"}` : "";
+  }
+
   function renderRunList() {
     const list = $("traj-list");
     const runs = visibleRuns();
@@ -323,7 +328,7 @@
       if (run.trajectory_id === state.id) btn.setAttribute("aria-current", "true");
       const saved = run.tokens_avoided_estimated;
       const agent = run.runtime ? `${run.runtime}, ` : "";
-      btn.innerHTML = `<span class="name">${esc(run.trajectory_id)}</span><span class="meta">${esc(agent)}${esc(fmt(run.event_count))} events, saved ${esc(fmt(saved))}</span>`;
+      btn.innerHTML = `<span class="name">${esc(run.trajectory_id)}</span><span class="meta">${esc(agent)}${esc(fmt(run.event_count))} events, saved ${esc(fmt(saved))}${run.skipped_lines ? `, ${esc(skippedNotice(run))}` : ""}</span>`;
       btn.addEventListener("click", () => selectTrajectory(run.trajectory_id));
       list.appendChild(btn);
     });
@@ -487,6 +492,7 @@
             ].join("");
             return `<article class="token-run">
               <h4><button type="button" class="share-name" data-id="${esc(run.trajectory_id)}">${esc(run.trajectory_id)}</button></h4>
+              ${run.skipped_lines ? `<p class="tiny">${esc(skippedNotice(run))}; figures are partial.</p>` : ""}
               <div class="token-facts">${facts}</div>
             </article>`;
           })
@@ -587,6 +593,7 @@
     const health = about.health || "none";
     $("home").innerHTML = `
       <p class="lede">Everything here is on this computer. Filled cells are real runs. Empty cells are empty. Token numbers are estimates, not a provider invoice.</p>
+      ${savings.skipped_lines ? `<p class="lede">${esc(skippedNotice(savings))} in run files. Counts and estimates use readable events only; affected runs identify the skipped lines below.</p>` : ""}
       <div class="stats">
         ${kpi("Tokens saved (est.)", savings.tokens_avoided_estimated, savings.tokens_avoided_estimated != null ? "ok" : "", "")}
         ${kpi("Runs", all.length, "", "")}
@@ -658,7 +665,7 @@
                     return `<tr>
                     <td><button type="button" class="share-name" data-id="${esc(run.trajectory_id)}">${esc(run.trajectory_id)}</button></td>
                     <td>${esc(fmtTime(run.last_ts))}</td>
-                    <td>${esc(fmt(run.event_count))}</td>
+                    <td>${esc(fmt(run.event_count))}${run.skipped_lines ? `<br><span class="tiny">${esc(skippedNotice(run))}</span>` : ""}</td>
                     <td class="ok">${esc(fmt(savedOf(run)))}</td>
                     <td class="${fail ? "bad" : ""}">${esc(fmt(fail))}</td>
                     <td>${esc(fmt(moved))}</td>
@@ -1263,6 +1270,7 @@
         ${stat("Health", a.health || "none", a.health === "ok" ? "ok" : "")}
         ${stat("Runs", a.run_count)}
         ${stat("Events", a.event_count)}
+        ${stat("Skipped lines", a.skipped_lines || 0, a.skipped_lines ? "bad" : "")}
         ${stat("Packages", a.package_count)}
         ${stat("Bytes on disk", a.data_bytes)}
       </div>
