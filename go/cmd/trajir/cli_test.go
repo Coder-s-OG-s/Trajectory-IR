@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/console"
+	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/hostinstall"
 	nodelog "github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/log"
 )
 
@@ -474,5 +475,28 @@ func TestRecordDisabledAllowsUnwritableWorkspace(t *testing.T) {
 	}
 	if code, _, errOut := h.run(string(raw), "hook", "pre", "--host", "claude"); code != 0 {
 		t.Fatalf("ro pre blocked despite recording OFF: code %d stderr %q", code, errOut)
+	}
+}
+
+func TestHelpListsEveryInstallHost(t *testing.T) {
+	h := newHarness(t)
+	code, _, errOut := h.run("", "--help")
+	if code != 0 {
+		t.Fatalf("--help exit %d stderr %q", code, errOut)
+	}
+	var installLine string
+	for _, line := range strings.Split(errOut, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "install ") {
+			installLine = line
+			break
+		}
+	}
+	if installLine == "" {
+		t.Fatalf("no install line in help output:\n%s", errOut)
+	}
+	for _, host := range hostinstall.Hosts() {
+		if !strings.Contains(installLine, host) {
+			t.Errorf("install help line %q missing host %q", installLine, host)
+		}
 	}
 }
