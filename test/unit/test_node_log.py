@@ -223,3 +223,27 @@ def test_has_all_tenants(log):
 def test_has_rejects_empty_tenant(log):
     with pytest.raises(ValueError, match="tenant_id must be a non-empty string"):
         log.has("t1", "", 1, "DECISION")
+
+
+def test_list_step_nodes_scopes_and_orders(log):
+    for tenant, trajectory, step, seq in [
+        ("demo", "run", 2, 3),
+        ("demo", "run", 2, 2),
+        ("demo", "run", 1, 2),
+        ("other", "run", 2, 2),
+        ("demo", "other", 2, 2),
+        ("demo", "run", 0, 2),
+    ]:
+        log.append("INPUT", step, {"seq": seq}, trajectory, tenant, seq)
+    statements = []
+    log._conn.set_trace_callback(statements.append)
+    rows = log.list_step_nodes("run", 2, tenant_id="demo")
+    log._conn.set_trace_callback(None)
+    assert [row["seq"] for row in rows] == [2, 3]
+    assert all(row["tenant_id"] == "demo" and row["step_n"] == 2 for row in rows)
+    assert len(statements) == 1
+    assert "AND step_n = 2" in statements[0]
+    assert len(log.list_step_nodes("run", 0, tenant_id="demo")) == 1
+    assert log.list_step_nodes("run", 99, tenant_id="demo") == []
+    with pytest.raises(ValueError, match="tenant_id"):
+        log.list_step_nodes("run", 2, tenant_id="")
