@@ -20,6 +20,7 @@ from trajectory_ir.client.python.trajectory_client import (
 from trajectory_ir.console_emit import (
     FileSink,
     HTTPSink,
+    _staged_tir_name,
     emit,
     note_audit,
     note_node,
@@ -506,3 +507,37 @@ def test_http_sink_unresponsive_server_fast():
             emit(sink, {"kind": "node.appended"})
         elapsed = time.perf_counter() - start
     assert elapsed < 6.0
+
+
+def test_stage_package_sanitizes_names(tmp_path: Path):
+    names = json.loads(
+        (Path(__file__).parents[2] / "testdata/staged_package_names.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    seen = set()
+    for name in names:
+        src = tmp_path / name
+        data = b"PK\x03\x04" + name.encode()
+        src.write_bytes(data)
+        rel = stage_package(str(tmp_path), "t1", str(src))
+        assert rel == f"packages/t1/{names[name]}"
+        assert rel not in seen
+        seen.add(rel)
+        assert (tmp_path / rel).read_bytes() == data
+        assert stage_package(str(tmp_path), "t1", str(src)) == rel
+        assert src.read_bytes() == data
+        assert all(c.isascii() and (c.isalnum() or c in "._-") for c in Path(rel).name)
+
+
+@pytest.mark.parametrize(
+    "name", ["../x.tir", "a/b.tir", "a\\b.tir", "a..b.tir", "x.zip", "a" * 177 + ".tir"]
+)
+def test_staged_name_rejects_unsafe_names(name):
+    with pytest.raises(ValueError):
+        _staged_tir_name(name)
+
+
+def test_staged_name_length_limit():
+    name = "a" * 175 + " " + ".tir"
+    assert len(_staged_tir_name(name)) == 180

@@ -1,6 +1,7 @@
 package emit_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,7 +71,7 @@ func TestStagePackageRejectsTraversalAndDir(t *testing.T) {
 
 func TestStagePackageRejectsBadName(t *testing.T) {
 	dir := t.TempDir()
-	src := filepath.Join(dir, "bad name.tir")
+	src := filepath.Join(dir, "bad..name.tir")
 	if err := os.WriteFile(src, tirBytes("pkg"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -224,5 +225,50 @@ func TestFileSinkStagesExport(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "packages", "pack", "out.tir")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStagePackageSanitizesNames(t *testing.T) {
+	dir := t.TempDir()
+	raw, err := os.ReadFile("../../../testdata/staged_package_names.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	if err := json.Unmarshal(raw, &names); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for name, want := range names {
+		src := filepath.Join(dir, name)
+		data := tirBytes(name)
+		if err := os.WriteFile(src, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rel, err := emit.StagePackage(dir, "t1", src, "")
+		if err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		if rel != "packages/t1/"+want {
+			t.Fatalf("name=%q rel=%q want=%q", name, rel, want)
+		}
+		if seen[rel] {
+			t.Fatalf("collision: %s", rel)
+		}
+		seen[rel] = true
+		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil || string(got) != string(data) {
+			t.Fatalf("copy %q: %v", name, err)
+		}
+		if _, err := emit.SafeTirName(filepath.Base(rel)); err != nil {
+			t.Fatal(err)
+		}
+		again, err := emit.StagePackage(dir, "t1", src, "")
+		if err != nil || again != rel {
+			t.Fatalf("unstable name %q", name)
+		}
+		if _, err := os.Stat(src); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

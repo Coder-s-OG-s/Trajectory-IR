@@ -266,3 +266,27 @@ func TestUIHasLocalPackageControls(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreListsSanitizedPackages(t *testing.T) {
+	root := t.TempDir()
+	st, err := OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"my run.tir", "Prüfung.tir"} {
+		src := filepath.Join(root, name)
+		if err := os.WriteFile(src, []byte("PK\x03\x04payload"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e := sampleEvent(KindExportCompleted)
+		e.ID = name
+		e.Payload = json.RawMessage(`{"path":` + jsonString(src) + `}`)
+		if err := st.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := st.ListPackages("t-demo")
+	if err != nil || len(items) != 2 {
+		t.Fatalf("items=%+v err=%v", items, err)
+	}
+}
