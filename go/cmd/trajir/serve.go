@@ -48,7 +48,7 @@ func cmdConsole(args []string, c cliIO) int {
 func cmdMCP(_ []string, c cliIO) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := trajirmcp.RunStdio(ctx); err != nil {
+	if err := trajirmcp.RunStdioWithVersion(ctx, version); err != nil {
 		fmt.Fprintf(c.stderr, "trajir mcp: %v\n", err)
 		return 1
 	}
