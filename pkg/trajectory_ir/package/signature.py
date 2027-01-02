@@ -118,6 +118,7 @@ def _collect_zip_members(
     """Read members from an already open archive with tir.py size budgets."""
     # Local import avoids a cycle: tir.py imports this module at load time.
     from trajectory_ir.package.tir import (
+        _ZIP_MEMBER_ERRORS,
         MAX_TOTAL_UNCOMPRESSED_BYTES,
         MAX_UNCOMPRESSED_ENTRY_BYTES,
         MAX_ZIP_ENTRIES,
@@ -141,8 +142,11 @@ def _collect_zip_members(
                 f"exceeds limit {MAX_UNCOMPRESSED_ENTRY_BYTES}"
             )
         limit = min(MAX_UNCOMPRESSED_ENTRY_BYTES, budget)
-        with zf.open(name) as fp:
-            data = fp.read(limit + 1)
+        try:
+            with zf.open(name) as fp:
+                data = fp.read(limit + 1)
+        except _ZIP_MEMBER_ERRORS as exc:
+            raise TirSignatureError(f"{name}: corrupt ZIP member: {exc}") from exc
         if len(data) > MAX_UNCOMPRESSED_ENTRY_BYTES:
             raise TirLimitError(f"zip member {name!r} expanded beyond per-entry limit")
         if len(data) > budget:
