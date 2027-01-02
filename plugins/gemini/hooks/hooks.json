@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "name": "trajir", "type": "command", "command": "node \"${extensionPath}/bin/trajir-run.js\" hook pre --host gemini --owner plugin", "timeout": 30000 }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "name": "trajir", "type": "command", "command": "node \"${extensionPath}/bin/trajir-run.js\" hook post --host gemini --owner plugin", "timeout": 60000 }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          { "name": "trajir", "type": "command", "command": "node \"${extensionPath}/bin/trajir-run.js\" hook session-start --host gemini --owner plugin", "timeout": 30000 }
+        ]
+      }
+    ]
+  }
+}

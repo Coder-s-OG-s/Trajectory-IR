@@ -1,0 +1,14 @@
+{
+  "name": "trajectory-ir",
+  "version": "0.1.0",
+  "description": "Seal every tool call before it runs, record its result, and see the session on the trajir dashboard. Export it as a .tir anyone can verify.",
+  "mcpServers": {
+    "trajectory-ir": {
+      "command": "trajir",
+      "args": ["mcp"],
+      "env": {
+        "TRAJIR_MCP_ROOT": "${workspacePath}"
+      }
+    }
+  }
+}

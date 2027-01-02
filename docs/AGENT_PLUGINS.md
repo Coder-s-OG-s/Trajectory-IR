@@ -61,8 +61,10 @@ workspace root.
 
 > [!NOTE]
 > Gemini CLI's docs say it was replaced by Antigravity CLI on 2026-06-18. The
-> Gemini hooks still work where Gemini CLI does. There is no Gemini extension
-> bundle.
+> Gemini hooks still work where Gemini CLI does. There is also a Gemini
+> extension in `plugins/gemini`. Clone this repo, then run
+> `gemini extensions install ./plugins/gemini`. Installing from a GitHub
+> subdirectory URL does not work. It needs `trajir` on `PATH`.
 
 Grok CLI can use the plugin above, or `trajir install grok` in a project (add
 `--user` for your user config). Both need `trajir` on `PATH`. The plugin starts
