@@ -4,12 +4,26 @@
     "payload": {
       "author": "Priya",
       "authored_at": "2026-12-28",
-      "tokenizer": "example-model"
+      "tokenizer": "example-model",
+      "authors": [
+        "Priya",
+        "Devansh"
+      ],
+      "authorship": "shared",
+      "primaryAuthor": "Priya",
+      "lastAuthoredAt": "2026-12-28"
     },
     "expected": {
       "author": "Priya",
       "authored_at": "2026-12-28",
-      "tokenizer": "example-model"
+      "tokenizer": "example-model",
+      "authors": [
+        "Priya",
+        "Devansh"
+      ],
+      "authorship": "shared",
+      "primaryAuthor": "Priya",
+      "lastAuthoredAt": "2026-12-28"
     }
   },
   {
@@ -53,7 +67,16 @@
       "clientAuthKey": "example",
       "xAUTHKey": "example",
       "Authorization": "example",
-      "authToken": "example"
+      "authToken": "example",
+      "oauth": "example",
+      "oauth_code": "example",
+      "authentication": "example",
+      "authkey": "example",
+      "PGAUTH": "example",
+      "OAuth2Code": "example",
+      "author_authkey": "example",
+      "authorOAuthCode": "example",
+      "AuTh": "example"
     },
     "expected": {
       "auth": "[REDACTED]",
@@ -62,7 +85,16 @@
       "clientAuthKey": "[REDACTED]",
       "xAUTHKey": "[REDACTED]",
       "Authorization": "[REDACTED]",
-      "authToken": "[REDACTED]"
+      "authToken": "[REDACTED]",
+      "oauth": "[REDACTED]",
+      "oauth_code": "[REDACTED]",
+      "authentication": "[REDACTED]",
+      "authkey": "[REDACTED]",
+      "PGAUTH": "[REDACTED]",
+      "OAuth2Code": "[REDACTED]",
+      "author_authkey": "[REDACTED]",
+      "authorOAuthCode": "[REDACTED]",
+      "AuTh": "[REDACTED]"
     }
   },
   {
@@ -105,6 +137,29 @@
       "tokens": "[REDACTED]",
       "input_tokens": "[REDACTED]",
       "outputTokens": "[REDACTED]"
+    }
+  },
+  {
+    "name": "numeric credential tokens",
+    "payload": {
+      "otp_tokens": 100,
+      "csrf_tokens": 101,
+      "access_tokens": 102,
+      "refresh_tokens": 103,
+      "reset_tokens": 104,
+      "session_tokens": 105,
+      "csrfTokens": 106,
+      "SessionTokens": 107
+    },
+    "expected": {
+      "otp_tokens": "[REDACTED]",
+      "csrf_tokens": "[REDACTED]",
+      "access_tokens": "[REDACTED]",
+      "refresh_tokens": "[REDACTED]",
+      "reset_tokens": "[REDACTED]",
+      "session_tokens": "[REDACTED]",
+      "csrfTokens": "[REDACTED]",
+      "SessionTokens": "[REDACTED]"
     }
   },
   {

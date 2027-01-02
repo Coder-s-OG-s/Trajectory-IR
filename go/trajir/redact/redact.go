@@ -14,11 +14,12 @@ var (
 		`authorization|credential|private[_-]?key|` +
 		`database[_-]?url|connection[_-]?string|db[_-]?url|dsn` +
 		`)`)
-	// Split both camelCase and acronym boundaries before matching the word "auth".
+	// Split names to recognize author metadata without weakening auth matching.
+	keySeparatorRE     = regexp.MustCompile(`[^a-zA-Z0-9]+`)
 	camelCaseRE        = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 	acronymRE          = regexp.MustCompile(`([A-Z])([A-Z][a-z])`)
-	authKeyRE          = regexp.MustCompile(`(?:^|[^a-zA-Z0-9])(?i:auth)(?:$|[^a-zA-Z0-9])`)
 	tokenCountSuffixRE = regexp.MustCompile(`(?:(?i:[_-]tokens)|Tokens)\z`)
+	credentialTokenRE  = regexp.MustCompile(`(?i)otp|csrf|access|refresh|reset|session`)
 	secretValRE        = regexp.MustCompile(
 		`AKIA[0-9A-Z]{16}` +
 			`|[Bb]earer\s+[A-Za-z0-9\-_.=]{10,}` +
@@ -37,13 +38,43 @@ var (
 
 const Redacted = "[REDACTED]"
 
-func isSecretKey(key string, value any) bool {
-	if secretKeyRE.MatchString(key) {
+func isAuthorWord(word string) bool {
+	switch strings.ToLower(word) {
+	case "author", "authors", "authored", "authorship":
 		return true
+	default:
+		return false
 	}
-	words := acronymRE.ReplaceAllString(key, "${1}_${2}")
-	words = camelCaseRE.ReplaceAllString(words, "${1}_${2}")
-	if authKeyRE.MatchString(words) {
+}
+
+func hasAuthKey(key string) bool {
+	if !strings.Contains(strings.ToLower(key), "auth") {
+		return false
+	}
+	for _, part := range keySeparatorRE.Split(key, -1) {
+		if isAuthorWord(part) {
+			continue
+		}
+		words := acronymRE.ReplaceAllString(part, "${1}_${2}")
+		words = camelCaseRE.ReplaceAllString(words, "${1}_${2}")
+		// Rejoin the other words to retain substring matching across case changes.
+		var remaining strings.Builder
+		for _, word := range strings.Split(words, "_") {
+			if isAuthorWord(word) {
+				remaining.WriteByte('_')
+			} else {
+				remaining.WriteString(word)
+			}
+		}
+		if strings.Contains(strings.ToLower(remaining.String()), "auth") {
+			return true
+		}
+	}
+	return false
+}
+
+func isSecretKey(key string, value any) bool {
+	if secretKeyRE.MatchString(key) || hasAuthKey(key) {
 		return true
 	}
 
@@ -52,7 +83,8 @@ func isSecretKey(key string, value any) bool {
 	}
 
 	// Ignore only the count suffix so other secret markers still apply.
-	if suffix := tokenCountSuffixRE.FindStringIndex(key); suffix != nil && suffix[0] > 0 && isNumeric(value) {
+	if suffix := tokenCountSuffixRE.FindStringIndex(key); suffix != nil && suffix[0] > 0 && isNumeric(value) &&
+		!credentialTokenRE.MatchString(key[:suffix[0]]) {
 		key = key[:suffix[0]]
 	}
 	return strings.Contains(strings.ToLower(key), "token")

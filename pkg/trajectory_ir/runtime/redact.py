@@ -19,11 +19,13 @@ SECRET_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Split both camelCase and acronym boundaries before matching the word "auth".
+# Split names to recognize author metadata without weakening auth matching.
+KEY_SEPARATOR_RE = re.compile(r"[^a-zA-Z0-9]+")
 CAMEL_CASE_RE = re.compile(r"([a-z0-9])([A-Z])")
 ACRONYM_RE = re.compile(r"([A-Z])([A-Z][a-z])")
-AUTH_KEY_RE = re.compile(r"(?:^|[^a-zA-Z0-9])(?i:auth)(?:$|[^a-zA-Z0-9])")
+AUTHOR_WORDS = frozenset({"author", "authors", "authored", "authorship"})
 TOKEN_COUNT_SUFFIX_RE = re.compile(r"(?:(?i:[_-]tokens)|Tokens)\Z")
+CREDENTIAL_TOKEN_RE = re.compile(r"otp|csrf|access|refresh|reset|session", re.IGNORECASE)
 
 # Value shapes that look like a secret regardless of field name.
 SECRET_VALUE_RE = re.compile(
@@ -44,12 +46,25 @@ SECRET_VALUE_RE = re.compile(
 REDACTED = "[REDACTED]"
 
 
+def _has_auth_key(key: str) -> bool:
+    if "auth" not in key.lower():
+        return False
+    for part in KEY_SEPARATOR_RE.split(key):
+        if part.lower() in AUTHOR_WORDS:
+            continue
+        words = ACRONYM_RE.sub(r"\1_\2", part)
+        words = CAMEL_CASE_RE.sub(r"\1_\2", words)
+        # Rejoin the other words to retain substring matching across case changes.
+        remaining = "".join(
+            "_" if word.lower() in AUTHOR_WORDS else word for word in words.split("_")
+        )
+        if "auth" in remaining.lower():
+            return True
+    return False
+
+
 def _is_secret_key(key: str, value: Any) -> bool:
-    if SECRET_KEY_RE.search(key):
-        return True
-    words = ACRONYM_RE.sub(r"\1_\2", key)
-    words = CAMEL_CASE_RE.sub(r"\1_\2", words)
-    if AUTH_KEY_RE.search(words):
+    if SECRET_KEY_RE.search(key) or _has_auth_key(key):
         return True
 
     if key.lower() == "tokenizer":
@@ -62,6 +77,7 @@ def _is_secret_key(key: str, value: Any) -> bool:
         and count_suffix.start() > 0
         and isinstance(value, (int, float))
         and not isinstance(value, bool)
+        and not CREDENTIAL_TOKEN_RE.search(key[: count_suffix.start()])
     ):
         key = key[: count_suffix.start()]
     return "token" in key.lower()
