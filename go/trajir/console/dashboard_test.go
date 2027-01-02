@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -46,6 +48,46 @@ func TestDashboardHomeRollup(t *testing.T) {
 	}
 	if got.Runs[1].TokensAvoidedEstimated != nil || got.Runs[1].EventCount != 1 || got.Runs[1].RawCharLen != nil || got.Runs[1].LatestTokensAvoidedEstimated != nil {
 		t.Fatalf("plain card %+v", got.Runs[1])
+	}
+}
+
+func TestDashboardOrdersRunsByLatestTimestamp(t *testing.T) {
+	t.Parallel()
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id string
+		ts string
+	}{
+		{"aaa-old", "2026-01-05T09:00:00Z"},
+		{"bbb-tie", "2026-12-26T20:00:00-05:00"},
+		{"aaa-tie", "2026-12-27T06:30:00+05:30"},
+		{"zzz-new", "2026-12-27T09:00:00Z"},
+		{"zzz-new", "2026-02-01T09:00:00Z"},
+	} {
+		e := sampleEvent(KindNodeAppended)
+		e.TrajectoryID, e.TS = tc.id, tc.ts
+		if err := st.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(st.Root(), trajectoriesDir, "empty.ndjson"), nil, defaultFilePerm); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Dashboard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"zzz-new", "aaa-tie", "bbb-tie", "aaa-old", "empty"}
+	if len(got.Runs) != len(want) {
+		t.Fatalf("runs %+v, want %v", got.Runs, want)
+	}
+	for i, id := range want {
+		if got.Runs[i].TrajectoryID != id {
+			t.Fatalf("runs %+v, want order %v", got.Runs, want)
+		}
 	}
 }
 

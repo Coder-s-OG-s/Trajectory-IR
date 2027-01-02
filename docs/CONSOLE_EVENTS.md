@@ -264,6 +264,8 @@ Re-projecting the same step counts again in the lifetime sum. That matches
 `GET /v1/dashboard` returns the same savings object plus `runs[]` cards
 (event counts, last timestamp, lock failures, lifetime avoided). The home
 UI copies these fields. It does not recompute estimates.
+Run cards are ordered by their latest event timestamp, newest first. Runs
+without a timestamp appear last, and ties are ordered by trajectory id.
 
 ---
 
