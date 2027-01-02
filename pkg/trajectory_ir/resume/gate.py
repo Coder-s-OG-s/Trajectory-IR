@@ -1,4 +1,5 @@
 import hashlib
+import inspect
 import json
 
 from trajectory_ir.resume.idempotency import CallMeta, bind_call_meta
@@ -103,6 +104,20 @@ def _stored_tool_result(node_log, trajectory_id, tenant_id, step_n, seq):
     if isinstance(payload, dict) and "result" in payload:
         return payload
     return None
+
+
+def _validate_tool_kwargs(tool_fn, kwargs) -> None:
+    """Verify ``kwargs`` fit ``tool_fn`` before claiming or logging a slot.
+
+    Raises ``TypeError`` if the arguments cannot bind to ``tool_fn``. Skips the
+    check when ``inspect.signature`` cannot read the callable (as with some
+    builtins).
+    """
+    try:
+        sig = inspect.signature(tool_fn)
+    except (TypeError, ValueError):
+        return
+    sig.bind(**kwargs)
 
 
 def _call_identity(tool_name, args) -> str:
@@ -252,6 +267,7 @@ def make_gated_tool_call(
         # the step's memoized output, so a crash in that window leaves *both*
         # nodes present. A `not TOOL_RESULT` conjunct fails open there.
         reject_unsafe_integers({"args": kwargs})
+        _validate_tool_kwargs(tool_fn, kwargs)
         meta = CallMeta.make(tenant_id, trajectory_id, step_n, seq)
         prior = _check_slot_before_call(
             node_log, trajectory_id, tenant_id, step_n, seq, tool_name, kwargs
@@ -319,6 +335,7 @@ def make_plain_tool_call(node_log, trajectory_id, tenant_id, step_n, seq, tool_n
 
     def plain(**kwargs):
         reject_unsafe_integers({"args": kwargs})
+        _validate_tool_kwargs(tool_fn, kwargs)
         _check_slot_before_call(node_log, trajectory_id, tenant_id, step_n, seq, tool_name, kwargs)
         meta = CallMeta.make(tenant_id, trajectory_id, step_n, seq)
         node_log.append(

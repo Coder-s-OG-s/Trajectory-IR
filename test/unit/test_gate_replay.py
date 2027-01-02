@@ -373,3 +373,111 @@ def test_integer_failure_without_a_call_does_not_run_or_record_one(node_log):
         with pytest.raises(UnsafeInteger, match="too big"):
             wrap(node_log, TRAJ, TENANT, 1, 2, "mint", boom)()
     assert not node_log.has(TRAJ, TENANT, 1, "TOOL_CALL", seq=2)
+
+
+@pytest.mark.parametrize("wrap", [make_gated_tool_call, make_plain_tool_call])
+def test_wrong_arg_name_does_not_claim_slot_and_right_call_succeeds(node_log, wrap):
+    runs = []
+
+    def send(to):
+        runs.append(to)
+        return "sent"
+
+    call = wrap(node_log, TRAJ, TENANT, 1, 2, "send", send)
+
+    with pytest.raises(TypeError):
+        call(recipient="a")
+    assert runs == []
+    assert not node_log.has(TRAJ, TENANT, 1, "TOOL_CALL", seq=2)
+
+    # Repeating the invalid call still raises TypeError, not BlockedNeedsGate.
+    with pytest.raises(TypeError):
+        call(recipient="a")
+    assert runs == []
+    assert not node_log.has(TRAJ, TENANT, 1, "TOOL_CALL", seq=2)
+
+    assert call(to="a") == "sent"
+    assert runs == ["a"]
+    tool_calls = [
+        n for n in node_log.list_nodes(TRAJ, tenant_id=TENANT) if n["kind"] == "TOOL_CALL"
+    ]
+    assert len(tool_calls) == 1
+    assert tool_calls[0]["payload"]["args"] == {"to": "a"}
+    assert node_log.get_node_payload(TRAJ, TENANT, 1, 3, "TOOL_RESULT") == {"result": "sent"}
+
+
+@pytest.mark.parametrize("wrap", [make_gated_tool_call, make_plain_tool_call])
+def test_missing_required_arg_does_not_claim_slot(node_log, wrap):
+    runs = []
+
+    def send(to):
+        runs.append(to)
+        return "sent"
+
+    call = wrap(node_log, TRAJ, TENANT, 1, 2, "send", send)
+
+    with pytest.raises(TypeError):
+        call()
+    assert runs == []
+    assert not node_log.has(TRAJ, TENANT, 1, "TOOL_CALL", seq=2)
+
+    assert call(to="a") == "sent"
+    assert runs == ["a"]
+
+
+def test_type_error_inside_tool_body_still_blocks_on_reentry(node_log):
+    runs = []
+
+    def broken(to):
+        runs.append(to)
+        raise TypeError("bad value inside body")
+
+    gated = make_gated_tool_call(node_log, TRAJ, TENANT, 1, 2, "broken", broken)
+    with pytest.raises(TypeError, match="bad value inside body"):
+        gated(to="a")
+    assert runs == ["a"]
+    assert node_log.has(TRAJ, TENANT, 1, "TOOL_CALL", seq=2)
+
+    with pytest.raises(BlockedNeedsGate):
+        gated(to="a")
+    assert runs == ["a"]
+    assert node_log.has(TRAJ, TENANT, 1, "ABORT", seq=3)
+
+
+def test_type_error_inside_plain_tool_body_still_logs_tool_call(node_log):
+    def broken(to):
+        raise TypeError("bad value inside body")
+
+    plain = make_plain_tool_call(node_log, TRAJ, TENANT, 1, 2, "broken", broken)
+    with pytest.raises(TypeError, match="bad value inside body"):
+        plain(to="a")
+    assert node_log.has(TRAJ, TENANT, 1, "TOOL_CALL", seq=2)
+    assert not node_log.has(TRAJ, TENANT, 1, "TOOL_RESULT", seq=3)
+
+
+@pytest.mark.parametrize("wrap", [make_gated_tool_call, make_plain_tool_call])
+def test_tool_with_var_kwargs_accepts_any_argument_name(node_log, wrap):
+    def flexible(**kwargs):
+        return kwargs
+
+    call = wrap(node_log, TRAJ, TENANT, 1, 2, "flexible", flexible)
+    assert call(recipient="a", extra=1) == {"recipient": "a", "extra": 1}
+    assert node_log.has(TRAJ, TENANT, 1, "TOOL_CALL", seq=2)
+    assert node_log.get_node_payload(TRAJ, TENANT, 1, 3, "TOOL_RESULT") == {
+        "result": {"recipient": "a", "extra": 1}
+    }
+
+
+@pytest.mark.parametrize("wrap", [make_gated_tool_call, make_plain_tool_call])
+def test_uninspectable_callable_skips_signature_check(node_log, wrap):
+    class _Uninspectable:
+        @property
+        def __signature__(self):
+            raise ValueError("no signature")
+
+        def __call__(self, **kwargs):
+            return kwargs
+
+    call = wrap(node_log, TRAJ, TENANT, 1, 2, "builtin_like", _Uninspectable())
+    assert call(x=1) == {"x": 1}
+    assert node_log.has(TRAJ, TENANT, 1, "TOOL_CALL", seq=2)
