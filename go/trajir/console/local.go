@@ -209,7 +209,11 @@ func (s *Server) handleRunLangGraphDemo(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "langgraph demo_stub.py not found under "+root+"; set TRAJIR_EVIDENCE_ROOT")
 		return
 	}
-	py := resolvePython(root)
+	py, err := resolvePython(root)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	host := r.Host
 	if host == "" {
 		host = "127.0.0.1:8787"
@@ -278,9 +282,9 @@ func demoScriptExists(root string) bool {
 	return err == nil && !info.IsDir()
 }
 
-func resolvePython(evidenceRoot string) string {
+func resolvePython(evidenceRoot string) (string, error) {
 	if v := strings.TrimSpace(os.Getenv("TRAJIR_PYTHON")); v != "" {
-		return v
+		return v, nil
 	}
 	candidates := []string{
 		filepath.Join(evidenceRoot, ".venv", "Scripts", "python.exe"),
@@ -288,13 +292,15 @@ func resolvePython(evidenceRoot string) string {
 	}
 	for _, c := range candidates {
 		if st, err := os.Stat(c); err == nil && !st.IsDir() {
-			return c
+			return c, nil
 		}
 	}
-	if p, err := exec.LookPath("python"); err == nil {
-		return p
+	for _, name := range []string{"python", "python3"} {
+		if p, err := exec.LookPath(name); err == nil {
+			return p, nil
+		}
 	}
-	return "python"
+	return "", fmt.Errorf("Python interpreter not found: set TRAJIR_PYTHON or install python or python3")
 }
 
 func isDir(path string) bool {
