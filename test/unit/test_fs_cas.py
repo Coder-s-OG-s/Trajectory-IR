@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -177,3 +179,119 @@ def test_sweep_noop_when_cas_tree_missing(tmp_path):
     store.sweep_stale_temp_files()
     assert store.root.is_dir()
     assert not (store.root / "cas").exists()
+
+
+def test_put_concurrent_same_bytes_is_idempotent(store):
+    def run_round() -> None:
+        data = os.urandom(200_000)
+        expected = content_hash(data)
+        barrier = threading.Barrier(8)
+        results: list[str] = []
+        errors: list[BaseException] = []
+        lock = threading.Lock()
+
+        def worker() -> None:
+            barrier.wait()
+            try:
+                got = store.put(data)
+                with lock:
+                    results.append(got)
+            except BaseException as exc:
+                with lock:
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        assert errors == []
+        assert results == [expected] * 8
+        assert store.get(expected) == data
+        shard = store.path_for(expected).parent
+        assert list(shard.glob(f".{expected}.*")) == []
+
+    for _ in range(3):
+        run_round()
+
+
+def test_put_replace_race_retries_read_and_cleans_temp(store, monkeypatch):
+    data = b"concurrent cas payload"
+    expected = content_hash(data)
+    dest = store.path_for(expected)
+
+    def racing_replace(_src: str, dst: os.PathLike[str] | str) -> None:
+        Path(dst).write_bytes(data)
+        raise PermissionError(13, "Access is denied")
+
+    orig_read_bytes = Path.read_bytes
+    calls = 0
+
+    def flaky_read_bytes(self: Path) -> bytes:
+        nonlocal calls
+        if self == dest and calls == 0:
+            calls += 1
+            raise PermissionError(13, "Sharing violation")
+        return orig_read_bytes(self)
+
+    monkeypatch.setattr(os, "replace", racing_replace)
+    monkeypatch.setattr(Path, "read_bytes", flaky_read_bytes)
+
+    assert store.put(data) == expected
+    assert calls == 1
+    assert list(dest.parent.glob(f".{expected}.*")) == []
+
+
+def test_put_replace_race_rejects_corrupt_destination(store, monkeypatch):
+    data = b"expected cas payload"
+    expected = content_hash(data)
+    dest = store.path_for(expected)
+
+    def racing_replace(_src: str, dst: os.PathLike[str] | str) -> None:
+        Path(dst).write_bytes(b"corrupted bytes")
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(os, "replace", racing_replace)
+
+    with pytest.raises(CASIntegrityError):
+        store.put(data)
+    assert list(dest.parent.glob(f".{expected}.*")) == []
+
+
+def test_put_replace_non_race_error_reraises_without_retry_and_cleans_temp(store, monkeypatch):
+    data = b"unwritable target payload"
+    expected = content_hash(data)
+    dest = store.path_for(expected)
+    sleeps: list[float] = []
+
+    def failing_replace(_src: str, _dst: os.PathLike[str] | str) -> None:
+        raise PermissionError(13, "Read-only directory")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+
+    with pytest.raises(PermissionError, match="Read-only directory"):
+        store.put(data)
+    assert sleeps == []
+    assert list(dest.parent.glob(f".{expected}.*")) == []
+
+
+def test_put_fast_path_retries_transient_read_error(store, monkeypatch):
+    data = b"already stored payload"
+    expected = store.put(data)
+    dest = store.path_for(expected)
+    orig_read_bytes = Path.read_bytes
+    calls = 0
+
+    def flaky_read_bytes(self: Path) -> bytes:
+        nonlocal calls
+        if self == dest and calls == 0:
+            calls += 1
+            raise PermissionError(13, "Sharing violation")
+        return orig_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", flaky_read_bytes)
+
+    assert store.put(data) == expected
+    assert calls == 1

@@ -35,6 +35,8 @@ from trajectory_ir.storage.cas import (
 # hidden files.
 _TEMP_NAME_RE = re.compile(r"^\.[0-9a-f]{64}\.")
 _DEFAULT_TEMP_MAX_AGE_SECONDS = 86400.0
+_REPLACE_READ_ATTEMPTS = 5
+_REPLACE_READ_BACKOFF_SECONDS = 0.01
 
 
 class FileSystemCAS:
@@ -104,33 +106,70 @@ class FileSystemCAS:
         h = normalize_content_hash(content_hash_hex)
         return f"cas://{h}"
 
+    def _verify_existing(self, dest: Path, expected_hash: str) -> bool:
+        """Read ``dest`` with transient-error retries and verify its SHA-256.
+
+        Returns True when ``dest`` exists with ``expected_hash``, False when
+        ``dest`` disappears before it can be read, and raises
+        :class:`CASIntegrityError` if bytes mismatch. Re-raises the last
+        ``OSError`` if ``dest`` remains unreadable after all attempts.
+        """
+        last_err: OSError | None = None
+        for attempt in range(_REPLACE_READ_ATTEMPTS):
+            try:
+                existing = dest.read_bytes()
+            except FileNotFoundError:
+                return False
+            except OSError as exc:
+                last_err = exc
+                if attempt + 1 < _REPLACE_READ_ATTEMPTS:
+                    time.sleep(_REPLACE_READ_BACKOFF_SECONDS)
+                continue
+            if content_hash(existing) != expected_hash:
+                raise CASIntegrityError(
+                    f"corrupt object at {dest}: stored bytes do not match name {expected_hash}"
+                ) from None
+            return True
+        if last_err is not None:
+            raise last_err
+        return False
+
     def put(self, data: bytes) -> str:
         if not isinstance(data, (bytes, bytearray)):
             raise TypeError("put expects bytes")
         data = bytes(data)
         h = content_hash(data)
         dest = self.path_for(h)
-        if dest.is_file():
-            existing = dest.read_bytes()
-            if content_hash(existing) != h:
-                raise CASIntegrityError(
-                    f"corrupt object at {dest}: stored bytes do not match name {h}"
-                )
+        if dest.is_file() and self._verify_existing(dest, h):
             # Idempotent: same hash already present.
             return h
 
         dest.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(prefix=f".{h}.", dir=str(dest.parent))
+        replaced = False
         try:
             with os.fdopen(fd, "wb") as tmp:
                 tmp.write(data)
                 tmp.flush()
                 os.fsync(tmp.fileno())
-            os.replace(tmp_name, dest)
-        except Exception:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_name)
-            raise
+            try:
+                os.replace(tmp_name, dest)
+                replaced = True
+            except OSError:
+                # On Windows, os.replace can fail when another writer wins the
+                # race or transiently holds the destination open. Match Go
+                # cas.go (#286): retry reading dest and verify its hash so we
+                # never silently accept a corrupt object.
+                try:
+                    if self._verify_existing(dest, h):
+                        return h
+                except OSError:
+                    pass
+                raise
+        finally:
+            if not replaced:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_name)
         return h
 
     def get(self, content_hash_hex: str) -> bytes:
