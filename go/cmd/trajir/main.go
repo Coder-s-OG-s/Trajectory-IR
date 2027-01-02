@@ -28,6 +28,7 @@ import (
 	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/audit"
 	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/emit"
 	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/hosthook"
+	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/hostinstall"
 	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/tir"
 )
 
@@ -83,13 +84,24 @@ func run(args []string, c cliIO) int {
 	}
 }
 
+func formatHostList(hosts []string) string {
+	switch len(hosts) {
+	case 0:
+		return ""
+	case 1:
+		return hosts[0]
+	default:
+		return strings.Join(hosts[:len(hosts)-1], ", ") + " or " + hosts[len(hosts)-1]
+	}
+}
+
 func usage(w io.Writer) {
 	fmt.Fprintf(w, `usage: trajir <command> [flags]
 
 commands:
   hook     record a tool call from an agent host (pre, post, post-failure, session-start)
   record   start, stop, or inspect recording for new sessions (start, stop, status)
-  install  write hook and MCP config for codex, cursor, copilot, gemini or claude
+  install  write hook and MCP config for %s
   runs     list recorded agent sessions in a project
   export   export one session as a .tir package
   verify   audit a .tir package (hash, seal-before-execute, open-world, signature)
@@ -99,7 +111,7 @@ commands:
   mcp      run the Trajectory IR MCP server on stdio
   version  print the version
 
-`)
+`, formatHostList(hostinstall.Hosts()))
 }
 
 type hexKeyFlag struct {
