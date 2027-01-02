@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import lzma
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -11,11 +13,13 @@ import pytest
 from trajectory_ir.package import (
     ArtifactRef,
     TirError,
+    TirSignatureError,
     TirVerificationError,
     export_tir,
     import_tir,
     load_tir,
     load_tir_unverified,
+    verify_package,
 )
 from trajectory_ir.runtime.log import NodeLog, SlotConflictError
 from trajectory_ir.runtime.nodes import payload_hash
@@ -66,6 +70,160 @@ def sample_log(tmp_path: Path) -> NodeLog:
     )
     yield log
     log.close()
+
+
+def _replace_member(sample_log: NodeLog, tmp_path: Path, member: str, data: bytes) -> Path:
+    good = export_tir(sample_log, "t-export", tmp_path / "good.tir")
+    bad = tmp_path / "bad.tir"
+    with zipfile.ZipFile(good) as src, zipfile.ZipFile(bad, "w") as dst:
+        for name in src.namelist():
+            dst.writestr(name, data if name == member else src.read(name))
+    return bad
+
+
+def test_load_tir_invalid_archive(tmp_path: Path) -> None:
+    path = tmp_path / "broken.tir"
+    path.write_bytes(b"not a zip")
+    with pytest.raises(TirError, match=r"broken\.tir") as error:
+        load_tir(path)
+    assert isinstance(error.value.__cause__, zipfile.BadZipFile)
+
+
+@pytest.mark.parametrize(
+    ("offset", "replacement", "cause"),
+    [
+        (8, 1, RuntimeError),  # encrypted member
+        (10, 255, NotImplementedError),  # unsupported compression
+        (6, 255, NotImplementedError),  # unsupported ZIP version
+        (46, 255, UnicodeDecodeError),  # invalid UTF-8 filename
+    ],
+)
+def test_load_tir_bad_zip_header(
+    sample_log: NodeLog, tmp_path: Path, offset: int, replacement: int, cause: type[Exception]
+) -> None:
+    path = export_tir(sample_log, "t-export", tmp_path / "header.tir")
+    data = bytearray(path.read_bytes())
+    header = data.index(b"PK\x01\x02")  # first central directory entry
+    if cause is UnicodeDecodeError:
+        data[header + 9] |= 0x08  # UTF-8 filename flag
+    data[header + offset] = replacement
+    path.write_bytes(data)
+    with pytest.raises(TirError) as error:
+        load_tir(path)
+    assert isinstance(error.value.__cause__, cause)
+
+
+_COMPRESSION_CASES = [
+    (zipfile.ZIP_DEFLATED, zlib.error),
+    (zipfile.ZIP_BZIP2, OSError),
+    (zipfile.ZIP_LZMA, lzma.LZMAError),
+]
+
+
+def _damage_compressed_member(path: Path, name: str) -> None:
+    with zipfile.ZipFile(path) as archive:
+        member = archive.getinfo(name)
+    with path.open("r+b") as stream:
+        # Skip the local header, filename and extra fields.
+        stream.seek(member.header_offset + 26)
+        name_len = int.from_bytes(stream.read(2), "little")
+        extra_len = int.from_bytes(stream.read(2), "little")
+        stream.seek(name_len + extra_len, 1)
+        if member.compress_type == zipfile.ZIP_LZMA:
+            stream.seek(4, 1)  # Skip ZIP's LZMA version and properties length.
+            stream.write(b"\xff")  # Invalid LZMA properties.
+        else:
+            stream.write(b"\x07")  # Reserved DEFLATE block type or invalid BZIP2 magic.
+
+
+@pytest.mark.parametrize(("compression", "cause"), _COMPRESSION_CASES)
+def test_load_tir_corrupt_compressed_member(
+    sample_log: NodeLog, tmp_path: Path, compression: int, cause: type[Exception]
+) -> None:
+    good = export_tir(sample_log, "t-export", tmp_path / "good.tir")
+    path = tmp_path / "compressed.tir"
+    with zipfile.ZipFile(good) as src, zipfile.ZipFile(path, "w", compression=compression) as dst:
+        for name in src.namelist():
+            dst.writestr(name, src.read(name))
+    _damage_compressed_member(path, "manifest.json")
+    with pytest.raises(TirVerificationError, match=r"manifest\.json") as error:
+        load_tir(path)
+    assert isinstance(error.value.__cause__, cause)
+
+
+@pytest.mark.parametrize(("compression", "cause"), _COMPRESSION_CASES)
+def test_corrupt_signature_member(
+    sample_log: NodeLog, tmp_path: Path, compression: int, cause: type[Exception]
+) -> None:
+    path = export_tir(sample_log, "t-export", tmp_path / "signed.tir")
+    with zipfile.ZipFile(path, "a", compression=compression) as archive:
+        archive.writestr("SIGNATURE", b"{}")
+    _damage_compressed_member(path, "SIGNATURE")
+    with pytest.raises(TirSignatureError, match="SIGNATURE") as error:
+        verify_package(path)
+    assert isinstance(error.value.__cause__, cause)
+    with pytest.raises(TirVerificationError, match="SIGNATURE"):
+        load_tir(path)
+
+
+def test_load_tir_missing_path(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        load_tir(tmp_path / "missing.tir")
+
+
+@pytest.mark.parametrize(
+    ("member", "data", "context"),
+    [
+        ("nodes.ndjson", b"{bad\n", "line 1"),
+        ("nodes.ndjson", b"5\n", "line 1"),
+        ("nodes.ndjson", b'{"id":"x"}\n', "line 1.*payload"),
+        ("nodes.ndjson", b"\n\n{bad\n", "line 3"),
+        ("nodes.ndjson", b"\n\xff\n", "line 2"),
+        ("nodes.ndjson", b'{"payload":{}}\n', "line 1.*id"),
+        ("nodes.ndjson", b'{"payload":{},"id":"x"}\n', "line 1.*tenant_id"),
+        ("manifest.json", b"\xff\xfe", "UTF-8"),
+        pytest.param("manifest.json", b"[" * 2000, "JSON", id="deep-incomplete-json"),
+        ("seals.json", b"[5]", "object"),
+        ("seals.json", b"[{}]", "node_id"),
+        ("seals.json", b'[{"node_id":[],"content_hash":"x"}]', "node_id"),
+        ("seals.json", b'[{"node_id":"x"}]', "content_hash"),
+        ("seals.json", b"null", "array"),
+        ("COMPAT.json", b"{", "JSON"),
+        ("artifacts-manifest.json", b"{", "JSON"),
+        ("artifacts-manifest.json", b"[{}]", "content_hash"),
+    ],
+)
+def test_load_tir_malformed_member(
+    sample_log: NodeLog, tmp_path: Path, member: str, data: bytes, context: str
+) -> None:
+    bad = _replace_member(sample_log, tmp_path, member, data)
+    with pytest.raises(TirVerificationError, match=context) as error:
+        load_tir(bad)
+    assert member in str(error.value)
+
+
+def test_load_tir_overflowing_seq(sample_log: NodeLog, tmp_path: Path) -> None:
+    # A valid JSON number can decode to infinity and overflow int(seq).
+    data = (
+        b'{"id":"x","kind":"INPUT","tenant_id":"demo","trajectory_id":"t-export",'
+        b'"payload":{},"seq":1e999}\n'
+    )
+    bad = _replace_member(sample_log, tmp_path, "nodes.ndjson", data)
+    with pytest.raises(TirVerificationError, match=r"nodes\.ndjson line 1") as error:
+        load_tir(bad)
+    cause: BaseException = error.value
+    while cause.__cause__ is not None:
+        cause = cause.__cause__
+    assert isinstance(cause, OverflowError)
+
+
+def test_unverified_load_allows_incomplete_node(
+    sample_log: NodeLog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad = _replace_member(sample_log, tmp_path, "nodes.ndjson", b'{"id":"x"}\n')
+    monkeypatch.setenv("TRAJIR_ALLOW_UNVERIFIED", "1")
+    with pytest.warns(UserWarning):
+        assert load_tir_unverified(bad).nodes == [{"id": "x"}]
 
 
 def test_export_import_round_trip_thin(sample_log: NodeLog, tmp_path: Path) -> None:
