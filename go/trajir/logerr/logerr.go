@@ -17,3 +17,6 @@ var ErrSlotConflict = errors.New("postgres: slot conflict")
 
 // ErrNotStored means the append did not leave this node in the slot.
 var ErrNotStored = errors.New("node not stored")
+
+// ErrClosed is returned by calls made after the log was closed.
+var ErrClosed = errors.New("node log is closed")

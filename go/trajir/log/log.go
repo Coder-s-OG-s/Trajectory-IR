@@ -22,6 +22,7 @@ import (
 var (
 	ErrSlotConflict = logerr.ErrSlotConflict
 	ErrNotStored    = logerr.ErrNotStored
+	ErrClosed       = logerr.ErrClosed
 )
 
 // NodeLog is an append only SQLite log keyed by content addressed node id.
@@ -130,6 +131,9 @@ func (l *NodeLog) Append(
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return nil, ErrClosed
+	}
 	if err := insertNode(l.db, n, payloadJSON, step); err != nil {
 		return nil, err
 	}
@@ -158,6 +162,9 @@ func (l *NodeLog) AppendMany(items []AppendItem) error {
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return ErrClosed
+	}
 	tx, err := l.db.Begin()
 	if err != nil {
 		return err
@@ -267,6 +274,9 @@ func (l *NodeLog) ClaimToolCall(
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return false, ErrClosed
+	}
 
 	tx, err := l.db.Begin()
 	if err != nil {
@@ -358,6 +368,9 @@ func (l *NodeLog) HasAllTenants(trajectoryID string, stepN int, kind string, seq
 func (l *NodeLog) has(trajectoryID string, tenantID *string, stepN int, kind string, seq *int) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return false, ErrClosed
+	}
 
 	q := `SELECT 1 FROM nodes WHERE trajectory_id = ? AND step_n = ? AND kind = ?`
 	args := []any{trajectoryID, stepN, kind}
@@ -397,6 +410,9 @@ func (l *NodeLog) GetNodePayload(trajectoryID, tenantID string, stepN *int, seq 
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return nil, false, ErrClosed
+	}
 
 	var payloadJSON string
 	err := l.db.QueryRow(
@@ -421,6 +437,9 @@ func (l *NodeLog) GetNodePayload(trajectoryID, tenantID string, stepN *int, seq 
 func (l *NodeLog) Count(nodeID string) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return 0, ErrClosed
+	}
 
 	var n int
 	err := l.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE id = ?`, nodeID).Scan(&n)
@@ -434,6 +453,9 @@ func (l *NodeLog) HasTrajectory(trajectoryID, tenantID string) (bool, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return false, ErrClosed
+	}
 
 	var one int
 	err := l.db.QueryRow(
@@ -460,6 +482,9 @@ func (l *NodeLog) GetKindPayload(trajectoryID, tenantID string, stepN int, kind 
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return nil, false, ErrClosed
+	}
 
 	var payloadJSON string
 	err := l.db.QueryRow(
@@ -488,6 +513,9 @@ func (l *NodeLog) CountByKind(trajectoryID, tenantID string) (map[string]int, er
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return nil, ErrClosed
+	}
 
 	rows, err := l.db.Query(
 		`SELECT kind, COUNT(*) FROM nodes WHERE trajectory_id = ? AND tenant_id = ? GROUP BY kind`,
@@ -515,6 +543,9 @@ func (l *NodeLog) CountByKind(trajectoryID, tenantID string) (map[string]int, er
 // Callers that genuinely need rows across tenants (e.g. tir.Export's own
 // mixed-tenant check) must use ListNodesAllTenants explicitly instead.
 func (l *NodeLog) ListNodes(trajectoryID, tenantID string) ([]map[string]any, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("tenantID must be a non-empty string")
+	}
 	return l.listNodes(trajectoryID, &tenantID, nil, nil, 0)
 }
 
@@ -545,12 +576,18 @@ func (l *NodeLog) ListNodesAllTenants(trajectoryID string) ([]map[string]any, er
 // order. Hooks use it to report what a step just wrote without reading the
 // whole trajectory.
 func (l *NodeLog) ListStepNodes(trajectoryID, tenantID string, stepN int) ([]map[string]any, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("tenantID must be a non-empty string")
+	}
 	return l.listNodes(trajectoryID, &tenantID, &stepN, nil, 0)
 }
 
 func (l *NodeLog) listNodes(trajectoryID string, tenantID *string, stepN *int, limit *int, offset int) ([]map[string]any, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return nil, ErrClosed
+	}
 
 	q := `SELECT id, trajectory_id, tenant_id, step_n, seq, kind, payload_json, ts
 	      FROM nodes WHERE trajectory_id = ?`
@@ -627,6 +664,9 @@ type TrajectorySummary struct {
 func (l *NodeLog) ListTrajectories() ([]TrajectorySummary, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return nil, ErrClosed
+	}
 	rows, err := l.db.Query(`SELECT trajectory_id, tenant_id, COUNT(*),
 	        SUM(CASE WHEN kind = 'DECISION' THEN 1 ELSE 0 END), MAX(ts)
 	      FROM nodes GROUP BY trajectory_id, tenant_id ORDER BY trajectory_id, tenant_id`)
