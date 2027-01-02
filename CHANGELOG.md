@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Go NodeLog (SQLite and Postgres): calls after `Close` return `ErrClosed` instead of
+  panicking, and `ListNodes` / `ListStepNodes` reject an empty tenant id (#714)
+
 ## [0.4.1] - 2026-12-25
 
 ### Added

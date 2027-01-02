@@ -34,6 +34,9 @@ var ErrSlotConflict = logerr.ErrSlotConflict
 // Same value as logerr.ErrNotStored and log.ErrNotStored.
 var ErrNotStored = logerr.ErrNotStored
 
+// ErrClosed is returned by calls made after Close.
+var ErrClosed = logerr.ErrClosed
+
 // NodeLog is an append only, content addressed IR log on PostgreSQL.
 type NodeLog struct {
 	db *sql.DB
@@ -278,6 +281,9 @@ func (l *NodeLog) Append(
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return nil, ErrClosed
+	}
 
 	tx, err := l.db.Begin()
 	if err != nil {
@@ -371,6 +377,9 @@ func (l *NodeLog) ClaimToolCall(
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return false, ErrClosed
+	}
 
 	tx, err := l.db.Begin()
 	if err != nil {
@@ -446,6 +455,9 @@ func (l *NodeLog) HasAllTenants(trajectoryID string, stepN int, kind string, seq
 func (l *NodeLog) has(trajectoryID string, tenantID *string, stepN int, kind string, seq *int) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return false, ErrClosed
+	}
 
 	q := `SELECT 1 FROM nodes WHERE trajectory_id = $1 AND step_n = $2 AND kind = $3`
 	args := []any{trajectoryID, stepN, kind}
@@ -480,6 +492,9 @@ func (l *NodeLog) GetNodePayload(trajectoryID, tenantID string, stepN *int, seq 
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return nil, false, ErrClosed
+	}
 
 	var payloadJSON string
 	err := l.db.QueryRow(
@@ -507,6 +522,9 @@ func (l *NodeLog) HasTrajectory(trajectoryID, tenantID string) (bool, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return false, ErrClosed
+	}
 
 	var one int
 	err := l.db.QueryRow(
@@ -532,6 +550,9 @@ func (l *NodeLog) GetKindPayload(trajectoryID, tenantID string, stepN int, kind 
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return nil, false, ErrClosed
+	}
 
 	var payloadJSON string
 	err := l.db.QueryRow(
@@ -560,6 +581,9 @@ func (l *NodeLog) CountByKind(trajectoryID, tenantID string) (map[string]int, er
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return nil, ErrClosed
+	}
 
 	rows, err := l.db.Query(
 		`SELECT kind, COUNT(*) FROM nodes WHERE trajectory_id = $1 AND tenant_id = $2 GROUP BY kind`,
@@ -584,6 +608,9 @@ func (l *NodeLog) CountByKind(trajectoryID, tenantID string) (map[string]int, er
 
 // ListNodes returns nodes for a trajectory scoped to tenantID.
 func (l *NodeLog) ListNodes(trajectoryID, tenantID string) ([]map[string]any, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("tenantID must be a non-empty string")
+	}
 	return l.listNodes(trajectoryID, &tenantID, nil, 0)
 }
 
@@ -609,6 +636,9 @@ func (l *NodeLog) ListNodesAllTenants(trajectoryID string) ([]map[string]any, er
 func (l *NodeLog) listNodes(trajectoryID string, tenantID *string, limit *int, offset int) ([]map[string]any, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.db == nil {
+		return nil, ErrClosed
+	}
 
 	q := `SELECT id, trajectory_id, tenant_id, step_n, seq, kind, payload_json, ts
 	      FROM nodes WHERE trajectory_id = $1`
