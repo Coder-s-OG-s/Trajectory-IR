@@ -1465,7 +1465,10 @@
         data = { error: text };
       }
       if (!res.ok) {
-        const detail = (data && (data.error || data.output)) || res.statusText;
+        const outputLine = data && typeof data.output === "string"
+          ? data.output.trim().split(/\r?\n/).pop()
+          : "";
+        const detail = [data && data.error, outputLine].filter(Boolean).join(": ") || res.statusText;
         throw new Error(detail);
       }
       showBanner("LangGraph demo OK - open run langgraph-demo");

@@ -111,6 +111,7 @@ func TestRunLangGraphDemoReportsMissingPython(t *testing.T) {
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Host = "127.0.0.1:8787"
 	req.Header.Set("Authorization", "Bearer demo-token")
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 
