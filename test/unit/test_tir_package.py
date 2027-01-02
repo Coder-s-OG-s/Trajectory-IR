@@ -681,3 +681,39 @@ def test_export_tir_rejects_count_limits(
     with pytest.raises(tir_mod.TirLimitError, match=r"too many zip entries to export: 6 > 5"):
         export_tir(sample_log, "t-export", out, mode="thin", sign_key=b"\x00" * 64)
     assert not out.exists()
+
+
+def test_export_tir_counts_signature_bytes_in_total_limit(
+    sample_log: NodeLog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nacl.signing import SigningKey
+
+    from trajectory_ir.package import tir as tir_mod
+
+    sk = SigningKey.generate()
+    sign_key = sk.encode() + sk.verify_key.encode()
+
+    baseline = export_tir(sample_log, "t-export", tmp_path / "unsigned.tir", mode="thin")
+    with zipfile.ZipFile(baseline) as zf:
+        unsigned_total = sum(info.file_size for info in zf.infolist())
+
+    monkeypatch.setattr(tir_mod, "MAX_TOTAL_UNCOMPRESSED_BYTES", unsigned_total)
+    out = tmp_path / "signed-over.tir"
+    notices: list[dict] = []
+    with pytest.raises(
+        tir_mod.TirLimitError,
+        match=rf"package would be over {unsigned_total} bytes uncompressed",
+    ):
+        export_tir(
+            sample_log,
+            "t-export",
+            out,
+            mode="thin",
+            sign_key=sign_key,
+            on_exported=notices.append,
+        )
+    assert not out.exists()
+    assert not list(tmp_path.glob(f".{out.name}.*"))
+    assert len(notices) == 1
+    assert notices[0]["ok"] is False
+    assert notices[0]["error"] == "TirLimitError"

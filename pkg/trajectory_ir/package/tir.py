@@ -539,6 +539,8 @@ def export_tir(
         if sign_key is not None:
             try:
                 sign_package(tmp_name, sign_key, signer_meta)
+                with zipfile.ZipFile(tmp_name) as signed:
+                    _account(SIGNATURE_MEMBER, signed.getinfo(SIGNATURE_MEMBER).file_size)
             except Exception as exc:
                 _notify_observer(
                     on_exported,
