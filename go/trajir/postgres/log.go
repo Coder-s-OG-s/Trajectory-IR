@@ -9,7 +9,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -21,7 +20,7 @@ import (
 	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/nodes"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 const defaultPGConnectTimeout = 10 * time.Second
@@ -121,14 +120,11 @@ func OpenDSN(dsn string) (*NodeLog, error) {
 	if err != nil {
 		return nil, sanitizePGErr(err, dsn)
 	}
-	effective, err := dsnWithConnectTimeout(dsn, timeout)
+	cfg, err := pgConfigWithConnectTimeout(dsn, timeout)
 	if err != nil {
 		return nil, sanitizePGErr(err, dsn)
 	}
-	db, err := sql.Open("pgx", effective)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: open: %w", sanitizePGErr(err, dsn))
-	}
+	db := stdlib.OpenDB(*cfg)
 	db.SetMaxOpenConns(4)
 	pingCtx, pingCancel := context.WithTimeout(context.Background(), timeout)
 	err = db.PingContext(pingCtx)
@@ -166,42 +162,17 @@ func resolvePGConnectTimeout(dsn string) (time.Duration, error) {
 	return defaultPGConnectTimeout, nil
 }
 
-func dsnWithConnectTimeout(dsn string, timeout time.Duration) (string, error) {
+func pgConfigWithConnectTimeout(dsn string, timeout time.Duration) (*pgx.ConnConfig, error) {
 	seconds := int(timeout / time.Second)
 	if seconds < 1 {
-		return "", errors.New("postgres: connect timeout must be at least 1s")
+		return nil, errors.New("postgres: connect timeout must be at least 1s")
 	}
-	want := strconv.Itoa(seconds)
-	if strings.Contains(dsn, "://") {
-		u, err := url.Parse(dsn)
-		if err != nil {
-			return "", errors.New("postgres: parse dsn: invalid connection URL")
-		}
-		q := u.Query()
-		if q.Get("connect_timeout") == want {
-			return dsn, nil
-		}
-		q.Set("connect_timeout", want)
-		u.RawQuery = q.Encode()
-		return u.String(), nil
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: parse dsn: %w", err)
 	}
-	parts := strings.Fields(dsn)
-	for _, part := range parts {
-		key, val, ok := strings.Cut(part, "=")
-		if ok && strings.EqualFold(key, "connect_timeout") && val == want {
-			return dsn, nil
-		}
-	}
-	kept := make([]string, 0, len(parts)+1)
-	for _, part := range parts {
-		key, _, ok := strings.Cut(part, "=")
-		if ok && strings.EqualFold(key, "connect_timeout") {
-			continue
-		}
-		kept = append(kept, part)
-	}
-	kept = append(kept, "connect_timeout="+want)
-	return strings.Join(kept, " "), nil
+	cfg.ConnectTimeout = time.Duration(seconds) * time.Second
+	return cfg, nil
 }
 
 // OpenFromEnv resolves TRAJIR_DATABASE_URL or DATABASE_URL and opens a log.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/nodes"
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -25,12 +26,12 @@ func TestResolvePGConnectTimeout(t *testing.T) {
 	if got != 10*time.Second {
 		t.Fatalf("timeout=%s", got)
 	}
-	effective, err := dsnWithConnectTimeout(dsn, got)
+	cfg, err := pgConfigWithConnectTimeout(dsn, got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(effective, "connect_timeout=10") {
-		t.Fatalf("dsn=%s", effective)
+	if cfg.ConnectTimeout != 10*time.Second {
+		t.Fatalf("cfg.ConnectTimeout=%s", cfg.ConnectTimeout)
 	}
 
 	withTimeout := dsn + "&connect_timeout=4"
@@ -41,12 +42,12 @@ func TestResolvePGConnectTimeout(t *testing.T) {
 	if got != 4*time.Second {
 		t.Fatalf("dsn timeout=%s", got)
 	}
-	same, err := dsnWithConnectTimeout(withTimeout, got)
+	same, err := pgConfigWithConnectTimeout(withTimeout, got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if same != withTimeout {
-		t.Fatalf("rewrote unchanged dsn: %s", same)
+	if same.ConnectTimeout != 4*time.Second {
+		t.Fatalf("existing timeout=%s", same.ConnectTimeout)
 	}
 
 	t.Setenv("TRAJIR_PG_CONNECT_TIMEOUT", "6")
@@ -57,12 +58,12 @@ func TestResolvePGConnectTimeout(t *testing.T) {
 	if got != 6*time.Second {
 		t.Fatalf("env timeout=%s", got)
 	}
-	overridden, err := dsnWithConnectTimeout(withTimeout, got)
+	overridden, err := pgConfigWithConnectTimeout(withTimeout, got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(overridden, "connect_timeout=6") || strings.Contains(overridden, "connect_timeout=4") {
-		t.Fatalf("overridden=%s", overridden)
+	if overridden.ConnectTimeout != 6*time.Second {
+		t.Fatalf("overridden timeout=%s", overridden.ConnectTimeout)
 	}
 
 	keyword := "host=127.0.0.1 user=trajir password=trajir dbname=trajir sslmode=disable"
@@ -74,17 +75,122 @@ func TestResolvePGConnectTimeout(t *testing.T) {
 	if got != 10*time.Second {
 		t.Fatalf("keyword timeout=%s", got)
 	}
-	kw, err := dsnWithConnectTimeout(keyword, got)
+	kw, err := pgConfigWithConnectTimeout(keyword, got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(kw, "connect_timeout=10") {
-		t.Fatalf("keyword dsn=%s", kw)
+	if kw.ConnectTimeout != 10*time.Second {
+		t.Fatalf("keyword timeout=%s", kw.ConnectTimeout)
+	}
+
+	kwWithTimeout := keyword + " connect_timeout=4"
+	got, err = resolvePGConnectTimeout(kwWithTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 4*time.Second {
+		t.Fatalf("keyword existing timeout=%s", got)
+	}
+	kwSame, err := pgConfigWithConnectTimeout(kwWithTimeout, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kwSame.ConnectTimeout != 4*time.Second {
+		t.Fatalf("keyword kept timeout=%s", kwSame.ConnectTimeout)
+	}
+
+	t.Setenv("TRAJIR_PG_CONNECT_TIMEOUT", "6")
+	got, err = resolvePGConnectTimeout(kwWithTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kwOverridden, err := pgConfigWithConnectTimeout(kwWithTimeout, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kwOverridden.ConnectTimeout != 6*time.Second {
+		t.Fatalf("keyword overridden timeout=%s", kwOverridden.ConnectTimeout)
+	}
+
+	if _, err := pgConfigWithConnectTimeout(dsn, 500*time.Millisecond); err == nil {
+		t.Fatal("expected sub-second timeout error")
 	}
 
 	t.Setenv("TRAJIR_PG_CONNECT_TIMEOUT", "nope")
 	if _, err := resolvePGConnectTimeout(dsn); err == nil {
 		t.Fatal("expected invalid env error")
+	}
+}
+
+func TestPGConfigKeepsQuotedPasswordAndSpecialValues(t *testing.T) {
+	cases := []struct {
+		name        string
+		dsn         string
+		envTimeout  string
+		wantTimeout time.Duration
+	}{
+		{
+			name:        "two consecutive spaces",
+			dsn:         "host=db user=u password='two  spaces' dbname=x",
+			wantTimeout: 10 * time.Second,
+		},
+		{
+			name:        "escaped single quote",
+			dsn:         `host=db user=u password='it\'s  secret' dbname=x`,
+			wantTimeout: 10 * time.Second,
+		},
+		{
+			name:        "equals sign inside quoted value",
+			dsn:         "host=db user=u password='a=b  connect_timeout=99' dbname=x",
+			wantTimeout: 10 * time.Second,
+		},
+		{
+			name:        "quoted password with existing connect_timeout",
+			dsn:         "host=db user=u password='two  spaces' connect_timeout=4 dbname=x",
+			wantTimeout: 4 * time.Second,
+		},
+		{
+			name:        "quoted password with env override over existing connect_timeout",
+			dsn:         "host=db user=u password='two  spaces' connect_timeout=4 dbname=x",
+			envTimeout:  "7",
+			wantTimeout: 7 * time.Second,
+		},
+		{
+			name:        "url form with encoded spaces and equals",
+			dsn:         "postgres://u:two%20%20spaces%3D1@db:5432/x?sslmode=disable",
+			wantTimeout: 10 * time.Second,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TRAJIR_PG_CONNECT_TIMEOUT", tc.envTimeout)
+			want, err := pgx.ParseConfig(tc.dsn)
+			if err != nil {
+				t.Fatalf("pgx.ParseConfig(%q): %v", tc.dsn, err)
+			}
+			timeout, err := resolvePGConnectTimeout(tc.dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if timeout != tc.wantTimeout {
+				t.Fatalf("resolved timeout=%s want=%s", timeout, tc.wantTimeout)
+			}
+			got, err := pgConfigWithConnectTimeout(tc.dsn, timeout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Password != want.Password {
+				t.Fatalf("password changed from %q to %q", want.Password, got.Password)
+			}
+			if got.Host != want.Host || got.User != want.User || got.Database != want.Database {
+				t.Fatalf("connection fields changed: got=(%q,%q,%q) want=(%q,%q,%q)",
+					got.Host, got.User, got.Database, want.Host, want.User, want.Database)
+			}
+			if got.ConnectTimeout != tc.wantTimeout {
+				t.Fatalf("ConnectTimeout=%s want=%s", got.ConnectTimeout, tc.wantTimeout)
+			}
+		})
 	}
 }
 
