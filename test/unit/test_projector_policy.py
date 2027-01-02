@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 
@@ -28,8 +29,8 @@ def _node(nid: str, kind: str, payload: dict, *, seq: int = 0) -> dict:
 def test_load_yaml_subset(tmp_path: Path) -> None:
     p = tmp_path / "policy.yaml"
     p.write_text(
-        "default_budget: 1000\n"
-        "always_include_kinds:\n"
+        "default_budget: 1000    # budget\n"
+        "always_include_kinds:  # kinds to keep\n"
         "  - CONSTRAINT\n"
         "  - DECISION\n"
         "size_metric: rfc8785_bytes\n",
@@ -91,3 +92,32 @@ def test_repo_example_policy_loads() -> None:
     pol = load_projector_policy(root / "testdata" / "projector_policy_default.yaml")
     assert pol.default_budget == 50000
     assert "CONSTRAINT" in pol.always_include_kinds
+
+
+def test_policy_docstring_example(tmp_path: Path) -> None:
+    from trajectory_ir.runtime import policy
+
+    assert policy.__doc__
+    example = policy.__doc__.split("::\n\n", 1)[1].split("\n\n", 1)[0]
+    path = tmp_path / "policy.yaml"
+    path.write_text(dedent(example), encoding="utf-8")
+    assert load_projector_policy(path) == ProjectorPolicy(default_budget=50000)
+
+
+def test_unknown_kinds_warn_but_preserve_quoted_hash(tmp_path: Path) -> None:
+    path = tmp_path / "policy.yaml"
+    path.write_text(
+        "always_include_kinds:\n  - DECISON\n  - 'custom #1' # extension\n",
+        encoding="utf-8",
+    )
+    with pytest.warns(UserWarning) as caught:
+        result = load_projector_policy(path)
+    assert any("DECISON" in str(w.message) for w in caught)
+    assert any("custom #1" in str(w.message) for w in caught)
+    assert result.always_include_kinds == {"DECISON", "custom #1", "CONSTRAINT"}
+
+
+@pytest.mark.parametrize("budget", [True, False])
+def test_policy_rejects_boolean_budget(budget: bool) -> None:
+    with pytest.raises(PolicyError, match="integer"):
+        policy_from_mapping({"default_budget": budget})
