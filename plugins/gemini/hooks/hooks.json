@@ -4,7 +4,7 @@
       {
         "matcher": "*",
         "hooks": [
-          { "name": "trajir", "type": "command", "command": "sh \"${extensionPath}/bin/trajir-run\" hook pre --host gemini --owner plugin", "timeout": 30000 }
+          { "name": "trajir", "type": "command", "command": "node \"${extensionPath}/bin/trajir-run.js\" hook pre --host gemini --owner plugin", "timeout": 30000 }
         ]
       }
     ],
@@ -12,14 +12,14 @@
       {
         "matcher": "*",
         "hooks": [
-          { "name": "trajir", "type": "command", "command": "sh \"${extensionPath}/bin/trajir-run\" hook post --host gemini --owner plugin", "timeout": 60000 }
+          { "name": "trajir", "type": "command", "command": "node \"${extensionPath}/bin/trajir-run.js\" hook post --host gemini --owner plugin", "timeout": 60000 }
         ]
       }
     ],
     "SessionStart": [
       {
         "hooks": [
-          { "name": "trajir", "type": "command", "command": "sh \"${extensionPath}/bin/trajir-run\" hook session-start --host gemini --owner plugin", "timeout": 30000 }
+          { "name": "trajir", "type": "command", "command": "node \"${extensionPath}/bin/trajir-run.js\" hook session-start --host gemini --owner plugin", "timeout": 30000 }
         ]
       }
     ]
