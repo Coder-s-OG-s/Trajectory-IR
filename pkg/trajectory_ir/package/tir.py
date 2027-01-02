@@ -401,6 +401,7 @@ def export_tir(
     artifacts = list(artifacts or [])
     artifact_bytes = dict(artifact_bytes or {})
     if mode == "fat":
+        listed_bytes: dict[str, bytes] = {}
         for ref in artifacts:
             data = artifact_bytes.get(ref.content_hash)
             if data is None:
@@ -409,8 +410,10 @@ def export_tir(
                 raise TirError(f"artifact bytes do not match content_hash={ref.content_hash}")
             if len(data) > MAX_UNCOMPRESSED_ENTRY_BYTES:
                 raise TirLimitError(f"artifact {ref.content_hash} exceeds size limit")
+            listed_bytes[ref.content_hash] = data
         if len(artifacts) > MAX_ARTIFACTS:
             raise TirLimitError(f"too many artifacts: {len(artifacts)} > {MAX_ARTIFACTS}")
+        artifact_bytes = listed_bytes
     else:
         artifact_bytes = {}
 
