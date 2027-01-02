@@ -5,18 +5,21 @@ Do this after CI has produced green check names on `main` or on a PR.
 ## Status (issues #146 / #158, Phase 1C) — ENABLED
 
 Applied 2026-08-13 on public repo `Coder-s-OG-s/Trajectory-IR` via classic branch
-protection API. Re-check:
+protection API. Since 2026-12-27 a merge also needs one approval, and the newest
+push must be approved by someone other than the person who pushed it. Re-check:
 
 ```bash
 gh api repos/Coder-s-OG-s/Trajectory-IR/branches/main/protection \
-  --jq '{strict: .required_status_checks.strict, contexts: .required_status_checks.contexts, force: .allow_force_pushes.enabled}'
+  --jq '{strict: .required_status_checks.strict, contexts: .required_status_checks.contexts, approvals: .required_pull_request_reviews.required_approving_review_count, last_push_approval: .required_pull_request_reviews.require_last_push_approval, force: .allow_force_pushes.enabled}'
 ```
 
 Expected live settings:
 
 | Setting | Value |
 |---------|--------|
-| Required PR reviews | yes (0 approving reviews for solo maintainer) |
+| Required PR reviews | yes (1 approving review) |
+| Require approval of the most recent push | yes (not by the person who pushed it) |
+| Require code owner review | no |
 | Dismiss stale reviews | yes |
 | Required status checks | yes, **strict** (branch must be up to date with `main`) |
 | Allow force pushes | **no** |
@@ -60,7 +63,8 @@ prefer squash merge, DCO on every commit, milestone on PRs, and no direct
 product commits to `main`.
 
 1. Do not merge unless required checks are green on the latest PR head.
-2. Prefer **squash** merge; keep the branch **up to date** with `main`.
+2. Prefer **squash** merge; keep the branch **up to date** with `main`. Update it
+   before you ask for the approval, because a later push can need a new one.
 3. Require **Signed-off-by** / DCO on every commit.
 4. **No force push** to `main` (blocked by protection).
 5. Assign milestone **Phase 1C harden and adopt** (or Future) before merge.
@@ -71,10 +75,11 @@ product commits to `main`.
 GitHub → Settings → Branches → Branch protection rule for `main`:
 
 1. Require a pull request before merging
-2. Require approvals (0 solo / 1+ when the team grows)
-3. Require status checks to pass before merging (list above)
-4. **Require branches to be up to date before merging** (`strict: true`)
-5. Do not allow force pushes or deleting `main`
+2. Require approvals: 1
+3. Dismiss stale approvals, and require approval of the most recent push
+4. Require status checks to pass before merging (list above)
+5. **Require branches to be up to date before merging** (`strict: true`)
+6. Do not allow force pushes or deleting `main`
 
 Also enable org/repo **secret scanning** and **push protection** when available
 (Settings → Code security). **Dependabot alerts** / security updates should stay on.
@@ -145,7 +150,8 @@ gh api -X PUT repos/Coder-s-OG-s/Trajectory-IR/branches/main/protection \
   "required_pull_request_reviews": {
     "dismiss_stale_reviews": true,
     "require_code_owner_reviews": false,
-    "required_approving_review_count": 0
+    "require_last_push_approval": true,
+    "required_approving_review_count": 1
   },
   "restrictions": null,
   "allow_force_pushes": false,
@@ -154,5 +160,6 @@ gh api -X PUT repos/Coder-s-OG-s/Trajectory-IR/branches/main/protection \
 EOF
 ```
 
-`strict: true` is “require branches to be up to date before merging.” Raise
-`required_approving_review_count` when the team grows.
+`strict: true` is “require branches to be up to date before merging.” This command
+replaces the whole rule, so keep `required_approving_review_count` at 1 or higher
+and `require_last_push_approval` set to `true`.
