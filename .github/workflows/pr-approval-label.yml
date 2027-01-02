@@ -16,6 +16,7 @@ jobs:
   label-approval:
     if: github.event.review.state == 'approved'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Record approval
         env:
