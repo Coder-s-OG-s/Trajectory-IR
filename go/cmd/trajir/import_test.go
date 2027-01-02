@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	nodelog "github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/log"
+	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/nodes"
 	"github.com/Coder-s-OG-s/Trajectory-IR/go/trajir/tir"
 )
 
@@ -142,6 +144,81 @@ func TestImportRefusesWhatVerifyRefuses(t *testing.T) {
 	assertImportFails(t, h, "SEAL_BEFORE_EXECUTE", pack)
 }
 
+// contextNode returns a package node at step 1 with a correct id.
+func contextNode(t *testing.T, kind, traj string, seq int, goal string) map[string]any {
+	t.Helper()
+	step := 1
+	payload := map[string]any{"goal": goal}
+	hash, err := nodes.PayloadHash(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := nodes.NodeID("local", traj, &step, seq, kind, hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{
+		"id": id, "kind": kind, "payload": payload, "seq": seq, "step_n": step,
+		"tenant_id": "local", "trajectory_id": traj, "ts": 1,
+	}
+}
+
+// packNodes writes a package with these nodes and checks that verify accepts it.
+func packNodes(t *testing.T, name string, list ...map[string]any) (*harness, string) {
+	t.Helper()
+	h, traj := recordedRun(t)
+	members := zipMembers(t, exportUnsigned(t, h, traj, "run.tir"))
+	var lines strings.Builder
+	for _, n := range list {
+		b, err := json.Marshal(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines.Write(append(b, '\n'))
+	}
+	members["nodes.ndjson"] = lines.String()
+	members["seals.json"] = "[]"
+	pack := filepath.Join(h.project, name)
+	writeZip(t, pack, members)
+	h.mustRun("", "verify", pack)
+	return h, pack
+}
+
+// verify accepts these packages, but their nodes cannot be stored.
+func TestImportBadNodesCreateNothing(t *testing.T) {
+	h, pack := packNodes(t, "kind.tir",
+		contextNode(t, "PROJECT_CONTEXT", "a", 1, "first"), contextNode(t, "SOMETHING_NEW", "a", 2, "second"))
+	assertImportFails(t, h, "unknown node kind: SOMETHING_NEW", pack)
+
+	h, pack = packNodes(t, "conflict.tir",
+		contextNode(t, "PROJECT_CONTEXT", "a", 1, "first"), contextNode(t, "PROJECT_CONTEXT", "a", 1, "second"))
+	assertImportFails(t, h, pack+": nothing was imported: package has two different nodes at trajectory=a step=1 seq=1 kind=PROJECT_CONTEXT", pack)
+}
+
+func TestImportPrintsEveryTrajectory(t *testing.T) {
+	first := contextNode(t, "PROJECT_CONTEXT", "a", 1, "first")
+	h, pack := packNodes(t, "two.tir",
+		contextNode(t, "PROJECT_CONTEXT", "b", 1, "other"), first, first,
+		contextNode(t, "PROJECT_CONTEXT", "a", 2, "second"))
+	dir := filepath.Join(h.project, "received")
+	// The repeated node is stored once, so it counts once.
+	want := "OK trajectory \"a\", 2 nodes\nOK trajectory \"b\", 1 nodes\n"
+	if out := h.mustRun("", "import", "--work-dir", dir, pack); out != want {
+		t.Fatalf("stdout %q, want %q", out, want)
+	}
+	nl, err := nodelog.Open(filepath.Join(dir, "nodes.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nl.Close()
+	for traj, n := range map[string]int{"a": 2, "b": 1} {
+		list, err := nl.ListNodes(traj, "local")
+		if err != nil || len(list) != n {
+			t.Fatalf("log has %d nodes of %q, want %d (%v)", len(list), traj, n, err)
+		}
+	}
+}
+
 func TestImportConflictKeepsTheLog(t *testing.T) {
 	h, traj := recordedRun(t)
 	pack := exportUnsigned(t, h, traj, "run.tir")
@@ -155,7 +232,7 @@ func TestImportConflictKeepsTheLog(t *testing.T) {
 	conflicting := exportUnsigned(t, other, traj, "other.tir")
 
 	code, out, errOut := h.run("", "import", "--work-dir", dir, conflicting)
-	if code != 1 || out != "" || !strings.Contains(errOut, "nothing was imported") {
+	if code != 1 || out != "" || !strings.Contains(errOut, "already has a different node") {
 		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 	}
 	if got, want := logIDs(t, dir), packageIDs(t, pack); !slices.Equal(got, want) {

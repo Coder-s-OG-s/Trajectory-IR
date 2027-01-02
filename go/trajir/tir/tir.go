@@ -1073,6 +1073,39 @@ func ImportWithOptions(path string, nodeLog *nodelog.NodeLog, opts ImportOptions
 	if err != nil {
 		return nil, err
 	}
+	items, err := PrepareImport(pkg)
+	if err != nil {
+		return nil, err
+	}
+	if err := nodeLog.AppendMany(items); err != nil {
+		return nil, err
+	}
+	return pkg, nil
+}
+
+// packageConflictError is an ErrSlotConflict inside one package. The text leaves
+// out the one of ErrSlotConflict, which starts with "postgres:".
+type packageConflictError string
+
+func (e packageConflictError) Error() string { return string(e) }
+func (e packageConflictError) Unwrap() error { return nodelog.ErrSlotConflict }
+
+// PrepareImport turns the nodes of a loaded package into items for
+// NodeLog.AppendMany and writes nothing, so a caller can find a bad package
+// before it opens a log. It refuses a node that cannot be rebuilt with the same
+// id, and returns ErrSlotConflict if two different nodes of the package have
+// the same slot. An exact repeat of a node is left out.
+func PrepareImport(pkg *Package) ([]nodelog.AppendItem, error) {
+	if pkg == nil {
+		return nil, fmt.Errorf("%w: nil Package", ErrTir)
+	}
+	// The same columns as the unique index idx_nodes_slot, where a missing
+	// step_n counts as -1.
+	type slot struct {
+		tenant, traj, kind string
+		step, seq          int
+	}
+	seen := make(map[slot]string, len(pkg.Nodes))
 	items := make([]nodelog.AppendItem, 0, len(pkg.Nodes))
 	for _, n := range pkg.Nodes {
 		kind, _ := asString(n["kind"])
@@ -1101,6 +1134,19 @@ func ImportWithOptions(path string, nodeLog *nodelog.NodeLog, opts ImportOptions
 				ErrVerification, node.ID, wantID,
 			)
 		}
+		at := slot{tenant: tenant, traj: traj, kind: kind, step: -1, seq: seq}
+		if stepN != nil {
+			at.step = *stepN
+		}
+		if prev, ok := seen[at]; ok {
+			if prev == node.ID {
+				continue
+			}
+			return nil, packageConflictError(fmt.Sprintf(
+				"package has two different nodes at trajectory=%s step=%v seq=%d kind=%s",
+				traj, n["step_n"], seq, kind))
+		}
+		seen[at] = node.ID
 		items = append(items, nodelog.AppendItem{
 			Kind:         kind,
 			StepN:        stepN,
@@ -1110,10 +1156,7 @@ func ImportWithOptions(path string, nodeLog *nodelog.NodeLog, opts ImportOptions
 			Seq:          seq,
 		})
 	}
-	if err := nodeLog.AppendMany(items); err != nil {
-		return nil, err
-	}
-	return pkg, nil
+	return items, nil
 }
 
 // Import verifies a package and appends its nodes into nodeLog (idempotent by id).

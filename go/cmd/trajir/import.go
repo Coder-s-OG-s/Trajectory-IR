@@ -35,14 +35,14 @@ func cmdImport(args []string, c cliIO) int {
 		return 2
 	}
 	path := fs.Arg(0)
-	opts := sig.options()
-	res, err := audit.VerifyFile(path, opts)
-	if err != nil {
-		fmt.Fprintf(c.stderr, "trajir import: %v\n", err)
-		return 2
-	}
+	pkg, res := audit.LoadAndVerify(path, sig.options())
 	if !res.OK {
 		printFindings(c.stderr, path, res)
+		return 1
+	}
+	items, err := tir.PrepareImport(pkg)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "trajir import: %s: nothing was imported: %v\n", path, err)
 		return 1
 	}
 
@@ -57,11 +57,7 @@ func cmdImport(args []string, c cliIO) int {
 		return 1
 	}
 	defer nl.Close()
-	pkg, err := tir.ImportWithOptions(path, nl, tir.ImportOptions{Verify: tir.VerifyOptions{
-		RequireSignature: opts.RequireSignature,
-		TrustedKeys:      opts.TrustedKeys,
-		TrustedKeyIDs:    opts.TrustedKeyIDs,
-	}})
+	err = nl.AppendMany(items)
 	if errors.Is(err, nodelog.ErrSlotConflict) {
 		fmt.Fprintf(c.stderr, "trajir import: %s already has a different node in the same place, nothing was imported: %v\n", logPath, err)
 		return 1
@@ -74,9 +70,8 @@ func cmdImport(args []string, c cliIO) int {
 	// Count by the ids on the nodes. Those are stored, and the trajectory_id
 	// in the manifest is not checked against them.
 	counts := map[string]int{}
-	for _, n := range pkg.Nodes {
-		id, _ := n["trajectory_id"].(string)
-		counts[id]++
+	for _, item := range items {
+		counts[item.TrajectoryID]++
 	}
 	ids := make([]string, 0, len(counts))
 	for id := range counts {

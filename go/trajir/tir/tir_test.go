@@ -1316,3 +1316,38 @@ func TestExportObserverDoesNotFailExport(t *testing.T) {
 		t.Fatalf("called=%d path=%s", called, path)
 	}
 }
+
+// A missing step_n and step_n -1 are the same slot in nodes.sqlite.
+func TestPrepareImportFindsConflictsInThePackage(t *testing.T) {
+	node := func(stepN *int, goal string) map[string]any {
+		n, err := nodes.NewNode("PROJECT_CONTEXT", "t1", "local", stepN, 1, map[string]any{"goal": goal})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := map[string]any{
+			"id": n.ID, "kind": n.Kind, "trajectory_id": "t1", "tenant_id": "local",
+			"step_n": nil, "seq": 1, "payload": n.Payload,
+		}
+		if stepN != nil {
+			rec["step_n"] = *stepN
+		}
+		return rec
+	}
+	minusOne, one := -1, 1
+	for _, pair := range [][2]map[string]any{
+		{node(&one, "a"), node(&one, "b")},
+		{node(nil, "a"), node(&minusOne, "a")},
+	} {
+		if _, err := tir.PrepareImport(&tir.Package{Nodes: pair[:]}); !errors.Is(err, nodelog.ErrSlotConflict) {
+			t.Fatalf("%v: err %v, want ErrSlotConflict", pair, err)
+		}
+	}
+	same := node(&one, "a")
+	items, err := tir.PrepareImport(&tir.Package{Nodes: []map[string]any{same, node(nil, "a"), same}})
+	if err != nil || len(items) != 2 {
+		t.Fatalf("%d items, want 2 (%v)", len(items), err)
+	}
+	if _, err := tir.PrepareImport(nil); !errors.Is(err, tir.ErrTir) {
+		t.Fatalf("nil package: err %v, want ErrTir", err)
+	}
+}

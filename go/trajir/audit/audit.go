@@ -48,6 +48,14 @@ type Result struct {
 // policy checks. --require-signature and a configured trust store are enforced
 // inside LoadWithOptions, so a pack signed by an untrusted key does not pass.
 func VerifyFile(path string, opts Options) (*Result, error) {
+	_, res := LoadAndVerify(path, opts)
+	return res, nil
+}
+
+// LoadAndVerify does the checks of VerifyFile and also returns the package they
+// ran on, so a caller can use it without reading the file again. The package is
+// nil unless the result is OK.
+func LoadAndVerify(path string, opts Options) (*tir.Package, *Result) {
 	pkg, err := tir.LoadWithOptions(path, tir.VerifyOptions{
 		RequireSignature: opts.RequireSignature,
 		TrustedKeys:      opts.TrustedKeys,
@@ -62,16 +70,20 @@ func VerifyFile(path string, opts Options) (*Result, error) {
 		} else if errors.Is(err, tir.ErrRuntime) {
 			code = "RUNTIME_TOO_OLD"
 		}
-		return &Result{
+		return nil, &Result{
 			Path: path,
 			OK:   false,
 			Findings: []Finding{{
 				Code:    code,
 				Message: err.Error(),
 			}},
-		}, nil
+		}
 	}
-	return VerifyPackage(path, pkg, opts), nil
+	res := VerifyPackage(path, pkg, opts)
+	if !res.OK {
+		return nil, res
+	}
+	return pkg, res
 }
 
 // VerifyPackage runs seal-before-execute and open-world checks on an already
